@@ -125,4 +125,10 @@ class VesperRepository(
     suspend fun setRepeatMode(mode: RepeatMode) = preferences.updateRepeatMode(mode)
     suspend fun setSleepFadeOut(enabled: Boolean) = preferences.updateSleepFadeOut(enabled)
     suspend fun setPreviewsEnabled(enabled: Boolean) = preferences.updatePreviewsEnabled(enabled)
+    suspend fun setScanMusicOnly(enabled: Boolean) = preferences.updateScanMusicOnly(enabled)
+    suspend fun setScanSkipShortClips(enabled: Boolean) = preferences.updateScanSkipShortClips(enabled)
+    suspend fun setFolderExcluded(folderPath: String, excluded: Boolean) =
+        preferences.setFolderExcluded(folderPath, excluded)
+    suspend fun markAudioPermissionRequested() = preferences.markAudioPermissionRequested()
+    suspend fun setLastDeviceScanMs(timestampMs: Long) = preferences.updateLastDeviceScanMs(timestampMs)
 }

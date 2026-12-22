@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,7 +23,12 @@ data class VesperSettings(
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val sleepFadeOut: Boolean = true,
-    val previewsEnabled: Boolean = true
+    val previewsEnabled: Boolean = true,
+    val scanMusicOnly: Boolean = true,
+    val scanSkipShortClips: Boolean = false,
+    val excludedFolderPaths: Set<String> = emptySet(),
+    val hasRequestedAudioPermission: Boolean = false,
+    val lastDeviceScanMs: Long = 0L
 )
 
 class VesperPreferences(private val context: Context) {
@@ -36,6 +43,11 @@ class VesperPreferences(private val context: Context) {
         val REPEAT = stringPreferencesKey("repeat")
         val SLEEP_FADE = booleanPreferencesKey("sleep_fade")
         val PREVIEWS_ENABLED = booleanPreferencesKey("previews_enabled")
+        val SCAN_MUSIC_ONLY = booleanPreferencesKey("scan_music_only")
+        val SCAN_SKIP_SHORT = booleanPreferencesKey("scan_skip_short")
+        val EXCLUDED_FOLDERS = stringSetPreferencesKey("excluded_folders")
+        val HAS_REQUESTED_AUDIO_PERM = booleanPreferencesKey("has_requested_audio_perm")
+        val LAST_DEVICE_SCAN_MS = longPreferencesKey("last_device_scan_ms")
     }
 
     val settingsFlow: Flow<VesperSettings> = context.vesperDataStore.data.map { prefs ->
@@ -60,7 +72,12 @@ class VesperPreferences(private val context: Context) {
             shuffleEnabled = prefs[Keys.SHUFFLE] ?: false,
             repeatMode = repeatMode,
             sleepFadeOut = prefs[Keys.SLEEP_FADE] ?: true,
-            previewsEnabled = prefs[Keys.PREVIEWS_ENABLED] ?: true
+            previewsEnabled = prefs[Keys.PREVIEWS_ENABLED] ?: true,
+            scanMusicOnly = prefs[Keys.SCAN_MUSIC_ONLY] ?: true,
+            scanSkipShortClips = prefs[Keys.SCAN_SKIP_SHORT] ?: false,
+            excludedFolderPaths = prefs[Keys.EXCLUDED_FOLDERS] ?: emptySet(),
+            hasRequestedAudioPermission = prefs[Keys.HAS_REQUESTED_AUDIO_PERM] ?: false,
+            lastDeviceScanMs = prefs[Keys.LAST_DEVICE_SCAN_MS] ?: 0L
         )
     }
 
@@ -101,5 +118,28 @@ class VesperPreferences(private val context: Context) {
 
     suspend fun updatePreviewsEnabled(enabled: Boolean) {
         context.vesperDataStore.edit { it[Keys.PREVIEWS_ENABLED] = enabled }
+    }
+
+    suspend fun updateScanMusicOnly(enabled: Boolean) {
+        context.vesperDataStore.edit { it[Keys.SCAN_MUSIC_ONLY] = enabled }
+    }
+
+    suspend fun updateScanSkipShortClips(enabled: Boolean) {
+        context.vesperDataStore.edit { it[Keys.SCAN_SKIP_SHORT] = enabled }
+    }
+
+    suspend fun setFolderExcluded(folderPath: String, excluded: Boolean) {
+        context.vesperDataStore.edit { prefs ->
+            val current = prefs[Keys.EXCLUDED_FOLDERS] ?: emptySet()
+            prefs[Keys.EXCLUDED_FOLDERS] = if (excluded) current + folderPath else current - folderPath
+        }
+    }
+
+    suspend fun markAudioPermissionRequested() {
+        context.vesperDataStore.edit { it[Keys.HAS_REQUESTED_AUDIO_PERM] = true }
+    }
+
+    suspend fun updateLastDeviceScanMs(timestampMs: Long) {
+        context.vesperDataStore.edit { it[Keys.LAST_DEVICE_SCAN_MS] = timestampMs }
     }
 }

@@ -70,4 +70,22 @@
     <string name="cd_add_playlist">Create playlist</string>
     <string name="cd_scan_refresh">Rescan device audio</string>
     <string name="cd_mini_player">Expand now playing</string>
+    <string name="perm_card_title_needed">Allow audio library access</string>
+    <string name="perm_card_desc_needed">Vesper uses MediaStore to discover music stored on this device. Your files never leave your phone.</string>
+    <string name="perm_card_title_rationale">Permission needed to scan music</string>
+    <string name="perm_card_desc_rationale">Without local audio access, Vesper cannot list your songs or folders automatically. You can grant access now or pick folders manually.</string>
+    <string name="perm_card_title_denied">Access disabled in settings</string>
+    <string name="perm_card_desc_denied">Audio permission was turned off. Open app settings to allow local music scanning, or continue using the manual folder picker.</string>
+    <string name="perm_card_title_granted">Local audio access active</string>
+    <string name="perm_card_desc_granted">MediaStore scanner is monitoring device folders offline.</string>
+    <string name="action_grant_permission">Grant audio access</string>
+    <string name="action_open_settings">Open app settings</string>
+    <string name="scanner_filter_music_only">Music files only</string>
+    <string name="scanner_filter_music_only_desc">Skip ringtones, alarms, and notification clips</string>
+    <string name="scanner_filter_skip_short">Skip short clips (&lt; 30s)</string>
+    <string name="scanner_filter_skip_short_desc">Filter out voice notes and short sound effects</string>
+    <string name="scanner_new_media_detected">New local audio detected — tap to rescan</string>
+    <string name="scanner_device_folders_title">Device Storage Folders</string>
+    <string name="scanner_device_folders_empty">No music folders found yet. Grant audio access and tap Scan device music.</string>
+    <string name="scanner_cancel_scan">Cancel</string>
 </resources>

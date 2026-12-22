@@ -92,6 +92,42 @@ sealed interface CollectionFilter {
     data object Favorites : CollectionFilter
 }
 
+enum class AudioPermissionState {
+    GRANTED,
+    NOT_REQUESTED,
+    SHOW_RATIONALE,
+    PERMANENTLY_DENIED
+}
+
+data class DiscoveredDeviceFolder(
+    val path: String,
+    val name: String,
+    val trackCount: Int,
+    val totalSizeBytes: Long,
+    val totalDurationMs: Long,
+    val formats: List<String> = emptyList(),
+    val isIncluded: Boolean = true
+)
+
+data class MediaStoreScanProgress(
+    val isScanning: Boolean = false,
+    val scannedCount: Int = 0,
+    val totalCount: Int = 0,
+    val currentFolder: String = "",
+    val lastScanTimestampMs: Long = 0L,
+    val hasPendingChanges: Boolean = false,
+    val errorMessage: String? = null
+) {
+    val fraction: Float
+        get() = if (totalCount > 0) (scannedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+data class MediaStoreScanOptions(
+    val musicOnly: Boolean = true,
+    val skipShortClips: Boolean = false,
+    val minDurationMs: Long = 3_000L
+)
+
 data class EqPreset(
     val name: String,
     val bands: List<Float> // Normalized -1f..1f across 5 bands

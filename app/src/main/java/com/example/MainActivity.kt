@@ -1,9 +1,15 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -23,7 +29,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -38,15 +43,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.AudioPermissionState
 import com.example.data.MainDestination
 import com.example.ui.VesperViewModel
 import com.example.ui.components.FrostedBottomNavBar
@@ -81,6 +91,8 @@ class MainActivity : ComponentActivity() {
 private fun VesperApp(viewModel: VesperViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val activity = context.findActivity()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -88,10 +100,21 @@ private fun VesperApp(viewModel: VesperViewModel = viewModel()) {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
 
+    val checkGranted = {
+        ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val checkRationale = {
+        activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, audioPermission) } ?: false
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        viewModel.onPermissionResult(granted)
+        viewModel.onPermissionResult(
+            granted = granted,
+            shouldShowRationale = !granted && checkRationale()
+        )
     }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
@@ -110,27 +133,55 @@ private fun VesperApp(viewModel: VesperViewModel = viewModel()) {
         }
     }
 
-    val triggerDeviceScan = {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            audioPermission
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            viewModel.onPermissionResult(true)
+    val openAppSettings = {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+        Unit
+    }
+
+    val requestPermission = {
+        if (checkGranted()) {
+            viewModel.refreshPermissionState(granted = true, shouldShowRationale = false, autoScanIfNewlyGranted = true)
         } else {
+            viewModel.onPermissionRequestLaunched()
             permissionLauncher.launch(audioPermission)
         }
     }
 
-    // Automatically scan local audio if user already granted permission earlier
-    LaunchedEffect(Unit) {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            audioPermission
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            viewModel.onPermissionResult(true)
+    val triggerDeviceScan = {
+        when {
+            checkGranted() -> {
+                viewModel.refreshPermissionState(granted = true, shouldShowRationale = false)
+                viewModel.scanDeviceMusic()
+            }
+            state.permissionState == AudioPermissionState.PERMANENTLY_DENIED -> {
+                openAppSettings()
+            }
+            else -> {
+                requestPermission()
+            }
         }
+    }
+
+    // Re-verify permission status on launch and whenever returning from Android App Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = checkGranted()
+                viewModel.refreshPermissionState(
+                    granted = granted,
+                    shouldShowRationale = !granted && checkRationale(),
+                    autoScanIfNewlyGranted = true
+                )
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val activeTrack = state.currentTrack
@@ -171,6 +222,8 @@ private fun VesperApp(viewModel: VesperViewModel = viewModel()) {
                                     state = state,
                                     bottomPadding = if (activeTrack != null) 110.dp else 24.dp,
                                     viewModel = viewModel,
+                                    onRequestPermission = requestPermission,
+                                    onOpenSettings = openAppSettings,
                                     onScanDevice = triggerDeviceScan,
                                     onPickFolder = { folderPickerLauncher.launch(null) },
                                     onImportFiles = { filePickerLauncher.launch(arrayOf("audio/*")) }
@@ -207,6 +260,8 @@ private fun VesperApp(viewModel: VesperViewModel = viewModel()) {
                                 state = state,
                                 bottomPadding = if (activeTrack != null) 196.dp else 112.dp,
                                 viewModel = viewModel,
+                                onRequestPermission = requestPermission,
+                                onOpenSettings = openAppSettings,
                                 onScanDevice = triggerDeviceScan,
                                 onPickFolder = { folderPickerLauncher.launch(null) },
                                 onImportFiles = { filePickerLauncher.launch(arrayOf("audio/*")) }
@@ -314,6 +369,8 @@ private fun MainContentHost(
     state: com.example.ui.VesperUiState,
     bottomPadding: androidx.compose.ui.unit.Dp,
     viewModel: VesperViewModel,
+    onRequestPermission: () -> Unit,
+    onOpenSettings: () -> Unit,
     onScanDevice: () -> Unit,
     onPickFolder: () -> Unit,
     onImportFiles: () -> Unit
@@ -347,7 +404,13 @@ private fun MainContentHost(
             ScannerScreen(
                 state = state,
                 bottomPadding = bottomPadding,
+                onRequestPermissionClick = onRequestPermission,
+                onOpenSettingsClick = onOpenSettings,
                 onScanDeviceClick = onScanDevice,
+                onCancelScanClick = viewModel::cancelDeviceScan,
+                onToggleMusicOnly = viewModel::setScanMusicOnly,
+                onToggleSkipShortClips = viewModel::setScanSkipShortClips,
+                onToggleDeviceFolderIncluded = viewModel::toggleDeviceFolderIncluded,
                 onPickFolderClick = onPickFolder,
                 onImportFilesClick = onImportFiles,
                 onRescanFolder = viewModel::rescanFolder,
@@ -381,4 +444,10 @@ private fun MainContentHost(
             )
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

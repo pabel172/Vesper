@@ -1,21 +1,30 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.net.Uri
+import android.os.IBinder
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.VesperAudioPlayer
 import com.example.data.AlbumGroup
 import com.example.data.AmbientPreviewGenerator
 import com.example.data.ArtistGroup
+import com.example.data.AudioPermissionState
 import com.example.data.CollectionFilter
 import com.example.data.DefaultBandLabels
+import com.example.data.DiscoveredDeviceFolder
 import com.example.data.EqPreset
 import com.example.data.FolderGroup
 import com.example.data.LibraryTab
 import com.example.data.LocalAudioScanner
 import com.example.data.MainDestination
+import com.example.data.MediaStoreFolderScannerService
+import com.example.data.MediaStoreScanOptions
+import com.example.data.MediaStoreScanProgress
 import com.example.data.PlaylistModel
 import com.example.data.RepeatMode
 import com.example.data.ScannedFolderEntity
@@ -31,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -46,6 +56,9 @@ data class VesperUiState(
     val isScanning: Boolean = false,
     val hasScannedDevice: Boolean = false,
     val hasAudioPermission: Boolean = false,
+    val permissionState: AudioPermissionState = AudioPermissionState.NOT_REQUESTED,
+    val scanProgress: MediaStoreScanProgress = MediaStoreScanProgress(),
+    val deviceFolders: List<DiscoveredDeviceFolder> = emptyList(),
     val statusBanner: String? = null,
     val currentDestination: MainDestination = MainDestination.LIBRARY,
     val selectedTab: LibraryTab = LibraryTab.SONGS,
@@ -90,10 +103,12 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private val mediaStoreTracks = MutableStateFlow<List<Track>>(emptyList())
+    private val rawDeviceFolders = MutableStateFlow<List<DiscoveredDeviceFolder>>(emptyList())
+    private val serviceProgress = MutableStateFlow(MediaStoreScanProgress())
     private val previewTracks = MutableStateFlow<List<Track>>(emptyList())
-    private val isScanning = MutableStateFlow(false)
+    private val isSafScanning = MutableStateFlow(false)
     private val hasScannedDevice = MutableStateFlow(false)
-    private val hasAudioPermission = MutableStateFlow(false)
+    private val permissionState = MutableStateFlow(AudioPermissionState.NOT_REQUESTED)
     private val statusBanner = MutableStateFlow<String?>(null)
     private val currentDestination = MutableStateFlow(MainDestination.LIBRARY)
     private val selectedTab = MutableStateFlow(LibraryTab.SONGS)
@@ -107,6 +122,32 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     private var sleepJob: Job? = null
     private var bannerJob: Job? = null
 
+    private var scannerService: MediaStoreFolderScannerService? = null
+    private var isServiceBound = false
+    private var pendingScanOnBind = false
+    private var serviceCollectorsJob: Job? = null
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as? MediaStoreFolderScannerService.LocalBinder ?: return
+            val boundService = binder.getService()
+            scannerService = boundService
+            isServiceBound = true
+            observeScannerService(boundService)
+
+            if (pendingScanOnBind && boundService.hasAudioPermission()) {
+                pendingScanOnBind = false
+                triggerBoundMediaStoreScan()
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            serviceCollectorsJob?.cancel()
+            scannerService = null
+            isServiceBound = false
+        }
+    }
+
     private data class NavigationSlice(
         val destination: MainDestination,
         val tab: LibraryTab,
@@ -117,9 +158,11 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private data class ScanSlice(
-        val scanning: Boolean,
+        val safScanning: Boolean,
         val scannedOnce: Boolean,
-        val permission: Boolean,
+        val permission: AudioPermissionState,
+        val progress: MediaStoreScanProgress,
+        val deviceFolders: List<DiscoveredDeviceFolder>,
         val banner: String?
     )
 
@@ -145,12 +188,15 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private val scanFlow = combine(
-        isScanning,
+        isSafScanning,
         hasScannedDevice,
-        hasAudioPermission,
-        statusBanner
-    ) { scanning, scanned, perm, banner ->
-        ScanSlice(scanning, scanned, perm, banner)
+        permissionState,
+        serviceProgress,
+        rawDeviceFolders
+    ) { safScanning, scanned, perm, prog, devFolders ->
+        ScanSlice(safScanning, scanned, perm, prog, devFolders, null)
+    }.combine(statusBanner) { slice, banner ->
+        slice.copy(banner = banner)
     }
 
     private val libraryFlow = combine(
@@ -178,8 +224,15 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         val (nav, scan, lib) = bundle
         val (qList, curr, timer) = right
 
+        val excluded = settings.excludedFolderPaths
+        val visibleMediaStoreTracks = lib.mediaStore.filter { it.folderPath !in excluded }
+
+        val mappedDeviceFolders = scan.deviceFolders.map { folder ->
+            folder.copy(isIncluded = folder.path !in excluded)
+        }
+
         val combinedTracks = buildList {
-            addAll(lib.mediaStore)
+            addAll(visibleMediaStoreTracks)
             addAll(lib.imported)
             if (settings.previewsEnabled) {
                 addAll(lib.previews)
@@ -243,11 +296,19 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
             .sortedBy { it.name.lowercase() }
 
         val activeCurrent = curr ?: combinedTracks.firstOrNull()
+        val mergedProgress = if (scan.progress.lastScanTimestampMs > 0L) {
+            scan.progress
+        } else {
+            scan.progress.copy(lastScanTimestampMs = settings.lastDeviceScanMs)
+        }
 
         VesperUiState(
-            isScanning = scan.scanning,
+            isScanning = scan.safScanning || scan.progress.isScanning,
             hasScannedDevice = scan.scannedOnce,
-            hasAudioPermission = scan.permission,
+            hasAudioPermission = scan.permission == AudioPermissionState.GRANTED,
+            permissionState = scan.permission,
+            scanProgress = mergedProgress,
+            deviceFolders = mappedDeviceFolders,
             statusBanner = scan.banner,
             currentDestination = nav.destination,
             selectedTab = nav.tab,
@@ -282,6 +343,7 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
+        bindScannerService()
         viewModelScope.launch {
             repository.settingsFlow.collect { settings ->
                 audioPlayer.applySettings(settings)
@@ -289,6 +351,39 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             loadAmbientPreviewsInternal()
+        }
+    }
+
+    private fun bindScannerService() {
+        val app = getApplication<Application>()
+        val intent = Intent(app, MediaStoreFolderScannerService::class.java)
+        runCatching {
+            app.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        }
+    }
+
+    private fun observeScannerService(service: MediaStoreFolderScannerService) {
+        serviceCollectorsJob?.cancel()
+        serviceCollectorsJob = viewModelScope.launch {
+            launch {
+                service.progress.collect { prog ->
+                    serviceProgress.value = prog
+                }
+            }
+            launch {
+                service.discoveredTracks.collect { tracks ->
+                    mediaStoreTracks.value = tracks
+                    if (tracks.isNotEmpty() && currentTrack.value == null) {
+                        currentTrack.value = tracks.first()
+                        queue.value = tracks
+                    }
+                }
+            }
+            launch {
+                service.discoveredFolders.collect { folders ->
+                    rawDeviceFolders.value = folders
+                }
+            }
         }
     }
 
@@ -301,31 +396,118 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun onPermissionResult(granted: Boolean) {
-        hasAudioPermission.value = granted
-        if (granted) {
-            scanDeviceMusic()
-        } else {
-            showBanner("Permission skipped — you can still pick folders or audio files anytime.")
+    fun refreshPermissionState(
+        granted: Boolean,
+        shouldShowRationale: Boolean,
+        autoScanIfNewlyGranted: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val previouslyGranted = permissionState.value == AudioPermissionState.GRANTED
+            val settings = repository.settingsFlow.first()
+            val nextState = when {
+                granted -> AudioPermissionState.GRANTED
+                shouldShowRationale -> AudioPermissionState.SHOW_RATIONALE
+                settings.hasRequestedAudioPermission -> AudioPermissionState.PERMANENTLY_DENIED
+                else -> AudioPermissionState.NOT_REQUESTED
+            }
+            permissionState.value = nextState
+
+            if (granted) {
+                scannerService?.registerMediaObserverIfPermitted()
+                if ((autoScanIfNewlyGranted && !previouslyGranted) || !hasScannedDevice.value) {
+                    scanDeviceMusic()
+                }
+            }
+        }
+    }
+
+    fun onPermissionRequestLaunched() {
+        viewModelScope.launch {
+            repository.markAudioPermissionRequested()
+        }
+    }
+
+    fun onPermissionResult(granted: Boolean, shouldShowRationale: Boolean) {
+        viewModelScope.launch {
+            repository.markAudioPermissionRequested()
+            val nextState = when {
+                granted -> AudioPermissionState.GRANTED
+                shouldShowRationale -> AudioPermissionState.SHOW_RATIONALE
+                else -> AudioPermissionState.PERMANENTLY_DENIED
+            }
+            permissionState.value = nextState
+
+            if (granted) {
+                scanDeviceMusic()
+            } else if (shouldShowRationale) {
+                showBanner("Audio access is needed to auto-discover device music folders.")
+            } else {
+                showBanner("Permission disabled — open app settings or use manual folder picker.")
+            }
         }
     }
 
     fun scanDeviceMusic() {
+        if (permissionState.value != AudioPermissionState.GRANTED) {
+            return
+        }
+        val boundService = scannerService
+        if (boundService != null) {
+            triggerBoundMediaStoreScan()
+        } else {
+            pendingScanOnBind = true
+            bindScannerService()
+        }
+    }
+
+    private fun triggerBoundMediaStoreScan() {
+        val service = scannerService ?: return
         viewModelScope.launch {
-            isScanning.value = true
-            val found = repository.scanDeviceMediaStore()
-            mediaStoreTracks.value = found
-            hasScannedDevice.value = true
-            isScanning.value = false
-            if (found.isNotEmpty()) {
-                if (currentTrack.value == null) {
-                    currentTrack.value = found.first()
-                    queue.value = found
+            val settings = repository.settingsFlow.first()
+            val options = MediaStoreScanOptions(
+                musicOnly = settings.scanMusicOnly,
+                skipShortClips = settings.scanSkipShortClips
+            )
+            service.startScan(options) { trackCount, folderCount, timestampMs ->
+                viewModelScope.launch {
+                    hasScannedDevice.value = true
+                    repository.setLastDeviceScanMs(timestampMs)
+                    if (trackCount > 0) {
+                        showBanner("Found $trackCount ${if (trackCount == 1) "track" else "tracks"} in $folderCount ${if (folderCount == 1) "folder" else "folders"}.")
+                    } else {
+                        showBanner("No device audio matched the current scan filters.")
+                    }
                 }
-                showBanner("Found ${found.size} local ${if (found.size == 1) "track" else "tracks"}.")
-            } else {
-                showBanner("No device music found yet. Try adding a folder or playing ambient previews.")
             }
+        }
+    }
+
+    fun cancelDeviceScan() {
+        scannerService?.cancelScan()
+        showBanner("Scan canceled.")
+    }
+
+    fun setScanMusicOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setScanMusicOnly(enabled)
+            if (permissionState.value == AudioPermissionState.GRANTED) {
+                triggerBoundMediaStoreScan()
+            }
+        }
+    }
+
+    fun setScanSkipShortClips(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setScanSkipShortClips(enabled)
+            if (permissionState.value == AudioPermissionState.GRANTED) {
+                triggerBoundMediaStoreScan()
+            }
+        }
+    }
+
+    fun toggleDeviceFolderIncluded(folderPath: String, included: Boolean) {
+        viewModelScope.launch {
+            repository.setFolderExcluded(folderPath, excluded = !included)
         }
     }
 
@@ -337,9 +519,9 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            isScanning.value = true
+            isSafScanning.value = true
             val added = repository.scanAndSaveFolder(treeUri)
-            isScanning.value = false
+            isSafScanning.value = false
             showBanner(
                 if (added > 0) "Indexed $added ${if (added == 1) "track" else "tracks"} from folder."
                 else "No playable audio files found in that folder."
@@ -369,9 +551,9 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
-            isScanning.value = true
+            isSafScanning.value = true
             val added = repository.importAudioFiles(uris)
-            isScanning.value = false
+            isSafScanning.value = false
             showBanner("Imported $added ${if (added == 1) "file" else "files"}.")
         }
     }
@@ -713,6 +895,11 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        serviceCollectorsJob?.cancel()
+        if (isServiceBound) {
+            runCatching { getApplication<Application>().unbindService(serviceConnection) }
+            isServiceBound = false
+        }
         sleepJob?.cancel()
         audioPlayer.release()
     }
