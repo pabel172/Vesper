@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vesper_deep">#FF17133A</color>
+    <color name="vesper_purple">#FF26215C</color>
+    <color name="vesper_indigo">#FF3C3489</color>
+    <color name="vesper_teal">#FF2EE6D6</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
