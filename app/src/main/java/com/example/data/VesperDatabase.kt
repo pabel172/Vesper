@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "favorites")
@@ -55,6 +57,21 @@ data class ScannedFolderEntity(
     val displayName: String,
     val trackCount: Int,
     val lastScannedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "play_history")
+data class PlayHistoryEntity(
+    @PrimaryKey val trackId: String,
+    val playCount: Int = 1,
+    val lastPlayedAt: Long = System.currentTimeMillis(),
+    val totalListenMs: Long = 0L
+)
+
+@Entity(tableName = "track_lyrics")
+data class TrackLyricsEntity(
+    @PrimaryKey val trackId: String,
+    val rawLrc: String,
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 @Dao
@@ -109,6 +126,32 @@ interface VesperDao {
 
     @Query("DELETE FROM scanned_folders WHERE treeUri = :treeUri")
     suspend fun deleteScannedFolder(treeUri: String)
+
+    // Listening history
+    @Query("SELECT * FROM play_history ORDER BY lastPlayedAt DESC")
+    fun observePlayHistory(): Flow<List<PlayHistoryEntity>>
+
+    @Query("SELECT * FROM play_history WHERE trackId = :trackId LIMIT 1")
+    suspend fun getPlayHistory(trackId: String): PlayHistoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlayHistory(entity: PlayHistoryEntity)
+
+    @Query("DELETE FROM play_history")
+    suspend fun clearPlayHistory()
+
+    // Synced LRC lyrics
+    @Query("SELECT * FROM track_lyrics WHERE trackId = :trackId LIMIT 1")
+    fun observeLyricsForTrack(trackId: String): Flow<TrackLyricsEntity?>
+
+    @Query("SELECT * FROM track_lyrics")
+    fun observeAllLyrics(): Flow<List<TrackLyricsEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLyrics(entity: TrackLyricsEntity)
+
+    @Query("DELETE FROM track_lyrics WHERE trackId = :trackId")
+    suspend fun deleteLyrics(trackId: String)
 }
 
 @Database(
@@ -117,9 +160,11 @@ interface VesperDao {
         PlaylistEntity::class,
         PlaylistTrackCrossRef::class,
         ImportedTrackEntity::class,
-        ScannedFolderEntity::class
+        ScannedFolderEntity::class,
+        PlayHistoryEntity::class,
+        TrackLyricsEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class VesperDatabase : RoomDatabase() {
@@ -129,13 +174,42 @@ abstract class VesperDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: VesperDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `play_history` (
+                        `trackId` TEXT NOT NULL,
+                        `playCount` INTEGER NOT NULL,
+                        `lastPlayedAt` INTEGER NOT NULL,
+                        `totalListenMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`trackId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `track_lyrics` (
+                        `trackId` TEXT NOT NULL,
+                        `rawLrc` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`trackId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): VesperDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     VesperDatabase::class.java,
                     "vesper_offline.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

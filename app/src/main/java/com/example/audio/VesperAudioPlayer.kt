@@ -3,6 +3,7 @@ package com.example.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.Virtualizer
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
 
 data class PlayerTelemetry(
     val isPlaying: Boolean = false,
@@ -34,23 +37,48 @@ data class PlayerTelemetry(
 class VesperAudioPlayer(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val onTrackCompleted: () -> Unit
+    private val onTrackCompleted: () -> Unit,
+    private val onCrossfadeTrigger: () -> Unit
 ) {
     private var mediaPlayer: MediaPlayer? = null
+    private var fadingOutPlayer: MediaPlayer? = null
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var progressJob: Job? = null
+    private var crossfadeJob: Job? = null
 
     private var currentSettings: VesperSettings = VesperSettings()
     private var fadeMultiplier: Float = 1f
+    private var incomingCrossfadeGain: Float = 1f
+    private var hasTriggeredCrossfadeForCurrent = false
 
     private val _telemetry = MutableStateFlow(PlayerTelemetry())
     val telemetry: StateFlow<PlayerTelemetry> = _telemetry.asStateFlow()
 
-    fun playTrack(track: Track, autoStart: Boolean = true) {
+    fun playTrack(track: Track, autoStart: Boolean = true, useCrossfade: Boolean = false) {
+        val crossfadeMs = currentSettings.crossfadeSeconds * 1000L
+        val oldPlayer = mediaPlayer
+        val shouldCrossfade = useCrossfade &&
+            crossfadeMs > 0L &&
+            oldPlayer != null &&
+            runCatching { oldPlayer.isPlaying }.getOrDefault(false)
+
+        crossfadeJob?.cancel()
         releaseEffects()
-        releasePlayer()
+        hasTriggeredCrossfadeForCurrent = false
+
+        if (shouldCrossfade && oldPlayer != null) {
+            releaseFadingOutPlayer()
+            fadingOutPlayer = oldPlayer
+            mediaPlayer = null
+            incomingCrossfadeGain = 0f
+        } else {
+            releaseFadingOutPlayer()
+            releasePlayer(oldPlayer)
+            mediaPlayer = null
+            incomingCrossfadeGain = 1f
+        }
 
         _telemetry.value = _telemetry.value.copy(
             isPreparing = true,
@@ -76,6 +104,10 @@ class VesperAudioPlayer(
             player.setDataSource(context, uri)
 
             player.setOnPreparedListener { mp ->
+                if (mp !== mediaPlayer) {
+                    runCatching { mp.release() }
+                    return@setOnPreparedListener
+                }
                 val actualDuration = mp.duration.toLong().coerceAtLeast(track.durationMs)
                 attachEffects(mp.audioSessionId)
                 applySettings(currentSettings)
@@ -83,6 +115,13 @@ class VesperAudioPlayer(
 
                 if (autoStart) {
                     mp.start()
+                    applyPlaybackParams(mp)
+                    if (shouldCrossfade) {
+                        runCrossfadeRamp(crossfadeMs)
+                    } else {
+                        incomingCrossfadeGain = 1f
+                        applyEffectiveVolume()
+                    }
                     startProgressPolling()
                 }
                 _telemetry.value = _telemetry.value.copy(
@@ -94,13 +133,15 @@ class VesperAudioPlayer(
                 )
             }
 
-            player.setOnCompletionListener {
+            player.setOnCompletionListener { mp ->
+                if (mp !== mediaPlayer) return@setOnCompletionListener
                 stopProgressPolling()
                 _telemetry.value = _telemetry.value.copy(isPlaying = false)
                 onTrackCompleted()
             }
 
-            player.setOnErrorListener { _, _, _ ->
+            player.setOnErrorListener { mp, _, _ ->
+                if (mp !== mediaPlayer) return@setOnErrorListener true
                 stopProgressPolling()
                 _telemetry.value = _telemetry.value.copy(
                     isPreparing = false,
@@ -112,12 +153,45 @@ class VesperAudioPlayer(
 
             player.prepareAsync()
         } catch (_: Exception) {
-            releasePlayer()
+            releasePlayer(player)
+            if (mediaPlayer === player) mediaPlayer = null
+            releaseFadingOutPlayer()
+            incomingCrossfadeGain = 1f
             _telemetry.value = _telemetry.value.copy(
                 isPreparing = false,
                 isPlaying = false,
                 errorMessage = "Could not open this local audio source."
             )
+        }
+    }
+
+    private fun runCrossfadeRamp(durationMs: Long) {
+        val outgoing = fadingOutPlayer ?: run {
+            incomingCrossfadeGain = 1f
+            applyEffectiveVolume()
+            return
+        }
+        crossfadeJob = scope.launch(Dispatchers.Main) {
+            val steps = 20
+            val stepDelay = (durationMs / steps).coerceAtLeast(40L)
+            val baseGain = (if (currentSettings.eqEnabled) currentSettings.preampGain else 1f) * fadeMultiplier
+
+            for (step in 1..steps) {
+                val p = step.toFloat() / steps.toFloat()
+                // Smooth equal-power-style cosine fade curve
+                val inGain = (0.5 - 0.5 * cos(p * PI)).toFloat()
+                val outGain = 1f - inGain
+
+                incomingCrossfadeGain = inGain
+                applyEffectiveVolume()
+
+                val outVol = (outGain * baseGain).coerceIn(0f, 1f)
+                runCatching { outgoing.setVolume(outVol, outVol) }
+                delay(stepDelay)
+            }
+            incomingCrossfadeGain = 1f
+            applyEffectiveVolume()
+            releaseFadingOutPlayer()
         }
     }
 
@@ -133,11 +207,14 @@ class VesperAudioPlayer(
         try {
             if (player.isPlaying) {
                 player.pause()
+                releaseFadingOutPlayer()
+                incomingCrossfadeGain = 1f
                 stopProgressPolling()
                 _telemetry.value = _telemetry.value.copy(isPlaying = false)
             } else {
                 applyEffectiveVolume()
                 player.start()
+                applyPlaybackParams(player)
                 startProgressPolling()
                 _telemetry.value = _telemetry.value.copy(isPlaying = true)
             }
@@ -149,6 +226,9 @@ class VesperAudioPlayer(
     }
 
     fun pause() {
+        crossfadeJob?.cancel()
+        releaseFadingOutPlayer()
+        incomingCrossfadeGain = 1f
         try {
             mediaPlayer?.let { mp ->
                 if (mp.isPlaying) mp.pause()
@@ -178,6 +258,11 @@ class VesperAudioPlayer(
     fun applySettings(settings: VesperSettings) {
         currentSettings = settings
         applyEffectiveVolume()
+        mediaPlayer?.let { mp ->
+            if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+                applyPlaybackParams(mp)
+            }
+        }
 
         val eq = equalizer
         if (eq != null) {
@@ -219,9 +304,21 @@ class VesperAudioPlayer(
         }
     }
 
+    private fun applyPlaybackParams(player: MediaPlayer) {
+        runCatching {
+            val speed = currentSettings.playbackSpeed.coerceIn(0.5f, 2.0f)
+            val pitch = currentSettings.playbackPitch.coerceIn(0.75f, 1.5f)
+            val params = PlaybackParams().apply {
+                this.speed = speed
+                this.pitch = pitch
+            }
+            player.playbackParams = params
+        }
+    }
+
     private fun applyEffectiveVolume() {
         val gain = if (currentSettings.eqEnabled) currentSettings.preampGain else 1f
-        val vol = (gain * fadeMultiplier).coerceIn(0f, 1f)
+        val vol = (gain * fadeMultiplier * incomingCrossfadeGain).coerceIn(0f, 1f)
         runCatching {
             mediaPlayer?.setVolume(vol, vol)
         }
@@ -280,11 +377,21 @@ class VesperAudioPlayer(
                 val mp = mediaPlayer
                 if (mp != null) {
                     val pos = runCatching { mp.currentPosition.toLong() }.getOrNull()
+                    val dur = _telemetry.value.durationMs
                     if (pos != null) {
                         _telemetry.value = _telemetry.value.copy(positionMs = pos)
+                        val crossfadeMs = currentSettings.crossfadeSeconds * 1000L
+                        if (!hasTriggeredCrossfadeForCurrent &&
+                            crossfadeMs > 0L &&
+                            dur > crossfadeMs + 4000L &&
+                            dur - pos <= crossfadeMs
+                        ) {
+                            hasTriggeredCrossfadeForCurrent = true
+                            onCrossfadeTrigger()
+                        }
                     }
                 }
-                delay(200L)
+                delay(160L)
             }
         }
     }
@@ -303,15 +410,24 @@ class VesperAudioPlayer(
         virtualizer = null
     }
 
-    private fun releasePlayer() {
-        stopProgressPolling()
-        runCatching { mediaPlayer?.reset() }
-        runCatching { mediaPlayer?.release() }
-        mediaPlayer = null
+    private fun releaseFadingOutPlayer() {
+        val old = fadingOutPlayer
+        fadingOutPlayer = null
+        releasePlayer(old)
+    }
+
+    private fun releasePlayer(player: MediaPlayer?) {
+        if (player == null) return
+        runCatching { player.reset() }
+        runCatching { player.release() }
     }
 
     fun release() {
+        stopProgressPolling()
+        crossfadeJob?.cancel()
         releaseEffects()
-        releasePlayer()
+        releaseFadingOutPlayer()
+        releasePlayer(mediaPlayer)
+        mediaPlayer = null
     }
 }

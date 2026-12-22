@@ -37,21 +37,25 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,12 +92,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AccentThemeMode
 import com.example.data.AlbumGroup
 import com.example.data.ArtistGroup
 import com.example.data.CollectionFilter
 import com.example.data.FolderGroup
 import com.example.data.LibraryTab
 import com.example.data.PlaylistModel
+import com.example.data.SongSortOrder
 import com.example.data.Track
 import com.example.data.TrackSource
 import com.example.data.formatBytes
@@ -110,16 +116,14 @@ import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.GlassFill
 import com.example.ui.theme.GlassFillStrong
 import com.example.ui.theme.GlassFillSubtle
+import com.example.ui.theme.LocalVesperAccent
 import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextOnTeal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VesperBaseDark
 import com.example.ui.theme.VesperDeepNight
 import com.example.ui.theme.VesperPurple
-import com.example.ui.theme.VesperTeal
-import com.example.ui.theme.VesperTealBright
-import com.example.ui.theme.VesperTealContainer
+import com.example.ui.theme.presetAccentPalette
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,6 +135,9 @@ fun LibraryScreen(
     onCloseCollection: () -> Unit,
     onToggleSearch: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onSelectSortOrder: (SongSortOrder) -> Unit,
+    onSelectAccentTheme: (AccentThemeMode) -> Unit,
+    onClearHistory: () -> Unit,
     onScanDeviceClick: () -> Unit,
     onPickFolderClick: () -> Unit,
     onEnablePreviewsClick: () -> Unit,
@@ -145,9 +152,11 @@ fun LibraryScreen(
     onRemoveImportedTrack: (Track) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     var trackForOptions by remember { mutableStateOf<Track?>(null) }
     var trackForPlaylistPicker by remember { mutableStateOf<Track?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showThemeSheet by remember { mutableStateOf(false) }
 
     val activeCollection = state.activeCollection
     if (activeCollection != null) {
@@ -159,7 +168,7 @@ fun LibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
+                .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (activeCollection != null) {
@@ -190,10 +199,21 @@ fun LibraryScreen(
                             style = MaterialTheme.typography.displaySmall,
                             color = TextPrimary
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         OfflineBadge()
                     }
                 }
+            }
+
+            IconButton(
+                onClick = { showThemeSheet = true },
+                modifier = Modifier.testTag("theme_picker_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = "Accent theme",
+                    tint = palette.accentBright
+                )
             }
 
             IconButton(
@@ -205,7 +225,7 @@ fun LibraryScreen(
                     contentDescription = stringResource(
                         if (state.isSearchActive) R.string.cd_clear_search else R.string.cd_search
                     ),
-                    tint = if (state.isSearchActive) VesperTealBright else TextPrimary
+                    tint = if (state.isSearchActive) palette.accentBright else TextPrimary
                 )
             }
 
@@ -217,7 +237,7 @@ fun LibraryScreen(
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
-                        color = VesperTeal
+                        color = palette.accent
                     )
                 } else {
                     Icon(
@@ -229,7 +249,6 @@ fun LibraryScreen(
             }
         }
 
-        // Animated frosted search field
         AnimatedVisibility(
             visible = state.isSearchActive,
             enter = fadeIn(),
@@ -238,24 +257,15 @@ fun LibraryScreen(
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = onSearchQueryChange,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.search_placeholder),
-                        color = TextMuted
-                    )
-                },
+                placeholder = { Text(stringResource(R.string.search_placeholder), color = TextMuted) },
                 leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = VesperTealBright
-                    )
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accentBright)
                 },
                 trailingIcon = {
                     if (state.searchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchQueryChange("") }) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.cd_clear_search),
                                 tint = TextSecondary
                             )
@@ -267,11 +277,11 @@ fun LibraryScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = GlassFill,
                     unfocusedContainerColor = GlassFillSubtle,
-                    focusedBorderColor = VesperTeal.copy(alpha = 0.7f),
+                    focusedBorderColor = palette.accent.copy(alpha = 0.7f),
                     unfocusedBorderColor = GlassBorderSubtle,
                     focusedTextColor = TextPrimary,
                     unfocusedTextColor = TextPrimary,
-                    cursorColor = VesperTeal
+                    cursorColor = palette.accent
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -288,19 +298,15 @@ fun LibraryScreen(
                 onPlayTrack = onPlayTrack,
                 onPlayAll = onPlayAll,
                 onToggleFavorite = onToggleFavorite,
-                onMoreOptions = { trackForOptions = it },
-                onDeletePlaylist = onDeletePlaylist,
-                onRemoveFromPlaylist = onRemoveTrackFromPlaylist
+                onMoreOptions = { trackForOptions = it }
             )
         } else {
-            // Frosted glass tab bar: Songs, Albums, Artists, Playlists, Folders
             LibraryGlassTabBar(
                 selectedTab = state.selectedTab,
                 onSelect = onTabSelected,
                 modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
             )
 
-            // Main content area
             when {
                 state.allTracks.isEmpty() && !state.isScanning && state.selectedTab != LibraryTab.PLAYLISTS -> {
                     OfflineEmptyLibraryState(
@@ -321,40 +327,31 @@ fun LibraryScreen(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = 4.dp,
+                                top = 2.dp,
                                 bottom = bottomPadding
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item("actions_header") {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 4.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Button(
                                         onClick = { onPlayAll(tracks, false) },
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = VesperTeal,
-                                            contentColor = TextOnTeal
+                                            containerColor = palette.accent,
+                                            contentColor = palette.onAccent
                                         ),
                                         shape = RoundedCornerShape(16.dp),
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("play_all_button")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = stringResource(R.string.action_play_all),
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
+                                        Text(stringResource(R.string.action_play_all), style = MaterialTheme.typography.labelLarge)
                                     }
 
                                     OutlinedButton(
@@ -369,16 +366,58 @@ fun LibraryScreen(
                                             .weight(1f)
                                             .testTag("shuffle_all_button")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Shuffle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = stringResource(R.string.action_shuffle),
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
+                                        Text(stringResource(R.string.action_shuffle), style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+
+                            // Sorting chips strip
+                            item("sort_bar") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SongSortOrder.entries.forEach { order ->
+                                        val selected = state.settings.songSortOrder == order
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) palette.accentContainer else Color.Transparent,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (selected) palette.accent.copy(alpha = 0.6f) else GlassBorderSubtle
+                                            ),
+                                            onClick = { onSelectSortOrder(order) },
+                                            modifier = Modifier.testTag("sort_${order.name.lowercase()}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = order.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) palette.accentBright else TextSecondary
+                                                )
+                                                if (selected) {
+                                                    Spacer(modifier = Modifier.width(3.dp))
+                                                    Icon(
+                                                        imageVector = if (state.settings.sortAscending) {
+                                                            Icons.Rounded.ArrowUpward
+                                                        } else {
+                                                            Icons.Rounded.ArrowDownward
+                                                        },
+                                                        contentDescription = null,
+                                                        tint = palette.accentBright,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -389,6 +428,8 @@ fun LibraryScreen(
                                     isActive = state.currentTrack?.id == track.id,
                                     isPlaying = state.isPlaying && state.currentTrack?.id == track.id,
                                     isFavorite = track.id in state.favoriteIds,
+                                    playCount = state.playHistory[track.id]?.playCount ?: 0,
+                                    showPlayCount = state.settings.songSortOrder == SongSortOrder.MOST_PLAYED,
                                     onClick = { onPlayTrack(track, tracks) },
                                     onToggleFavorite = { onToggleFavorite(track.id) },
                                     onMoreClick = { trackForOptions = track }
@@ -465,6 +506,7 @@ fun LibraryScreen(
                 }
 
                 state.selectedTab == LibraryTab.PLAYLISTS -> {
+                    val summary = state.listeningSummary
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
@@ -475,13 +517,127 @@ fun LibraryScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        // Listening History Insights card
+                        item("listening_stats_card") {
+                            GlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(24.dp),
+                                borderColor = palette.accent.copy(alpha = 0.35f)
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Listening Insights",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (summary.totalPlays > 0) {
+                                            TextButton(onClick = onClearHistory) {
+                                                Text(
+                                                    text = "Clear",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        InsightMiniStat(
+                                            label = "Total Plays",
+                                            value = "${summary.totalPlays}",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        InsightMiniStat(
+                                            label = "Listen Time",
+                                            value = formatDurationMs(summary.totalListenMs),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        InsightMiniStat(
+                                            label = "Top Artist",
+                                            value = summary.topArtist ?: "—",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Smart auto-collections: Recently Played & Most Played
+                        item("smart_collections_row") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                val recentCount = state.playHistory.size
+                                GlassCard(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("recent_collection_card"),
+                                    onClick = { onOpenCollection(CollectionFilter.RecentlyPlayed) }
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = palette.accentBright
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = "Recently Played",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "$recentCount tracks",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+
+                                GlassCard(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("most_played_collection_card"),
+                                    onClick = { onOpenCollection(CollectionFilter.MostPlayed) }
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.TrendingUp,
+                                            contentDescription = null,
+                                            tint = palette.accentBright
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = "Most Played",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "${summary.totalPlays} plays",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         item("create_playlist_btn") {
                             GlassCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("create_playlist_card"),
-                                fillColor = VesperTealContainer,
-                                borderColor = VesperTeal.copy(alpha = 0.4f),
+                                fillColor = palette.accentContainer,
+                                borderColor = palette.accent.copy(alpha = 0.42f),
                                 onClick = { showCreatePlaylistDialog = true }
                             ) {
                                 Row(
@@ -494,13 +650,13 @@ fun LibraryScreen(
                                         modifier = Modifier
                                             .size(44.dp)
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(VesperTeal),
+                                            .background(palette.accent),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Add,
                                             contentDescription = stringResource(R.string.cd_add_playlist),
-                                            tint = TextOnTeal
+                                            tint = palette.onAccent
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(14.dp))
@@ -513,7 +669,7 @@ fun LibraryScreen(
                                         Text(
                                             text = "Saved locally on this device",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = VesperTealBright
+                                            color = palette.accentBright
                                         )
                                     }
                                 }
@@ -539,16 +695,12 @@ fun LibraryScreen(
                                             .clip(RoundedCornerShape(15.dp))
                                             .background(
                                                 Brush.linearGradient(
-                                                    listOf(VesperTeal.copy(alpha = 0.7f), VesperPurple)
+                                                    listOf(palette.accent.copy(alpha = 0.7f), VesperPurple)
                                                 )
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Favorite,
-                                            contentDescription = null,
-                                            tint = TextPrimary
-                                        )
+                                        Icon(Icons.Rounded.Favorite, contentDescription = null, tint = TextPrimary)
                                     }
                                     Spacer(modifier = Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -563,11 +715,7 @@ fun LibraryScreen(
                                             color = TextSecondary
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        tint = VesperTealBright
-                                    )
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.accentBright)
                                 }
                             }
                         }
@@ -577,7 +725,7 @@ fun LibraryScreen(
                                 GlassCard(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 8.dp)
+                                        .padding(top = 6.dp)
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -588,7 +736,7 @@ fun LibraryScreen(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                             contentDescription = null,
-                                            tint = VesperTealBright,
+                                            tint = palette.accentBright,
                                             modifier = Modifier.size(36.dp)
                                         )
                                         Spacer(modifier = Modifier.height(10.dp))
@@ -656,6 +804,107 @@ fun LibraryScreen(
         }
     }
 
+    // Accent Theme Selector Bottom Sheet
+    if (showThemeSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showThemeSheet = false },
+            sheetState = sheetState,
+            containerColor = VesperBaseDark.copy(alpha = 0.96f),
+            contentColor = TextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = "Glass Accent Theme",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Automatically extract vibrant color from the current album cover or choose a fixed tint.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AccentThemeMode.entries.forEach { mode ->
+                        val selected = state.settings.accentThemeMode == mode
+                        val swatch = presetAccentPalette(mode)
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("theme_option_${mode.name.lowercase()}"),
+                            fillColor = if (selected) palette.accentContainer else GlassFill,
+                            borderColor = if (selected) palette.accent.copy(alpha = 0.65f) else GlassBorderSubtle,
+                            onClick = {
+                                onSelectAccentTheme(mode)
+                                showThemeSheet = false
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (mode == AccentThemeMode.DYNAMIC_ART) {
+                                                Brush.sweepGradient(
+                                                    listOf(
+                                                        Color(0xFF2EE6D6),
+                                                        Color(0xFFA78BFA),
+                                                        Color(0xFFFF7E79),
+                                                        Color(0xFFFFB84D),
+                                                        Color(0xFF2EE6D6)
+                                                    )
+                                                )
+                                            } else {
+                                                Brush.linearGradient(listOf(swatch.accent, swatch.accentBright))
+                                            }
+                                        )
+                                        .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = if (mode == AccentThemeMode.DYNAMIC_ART) {
+                                            "Adapts live to playing artwork"
+                                        } else {
+                                            "Fixed frosted glass highlight"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                if (selected) {
+                                    Text(
+                                        text = "Active",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.accentBright
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+
     // Track options bottom sheet
     trackForOptions?.let { track ->
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -712,7 +961,7 @@ fun LibraryScreen(
                 SheetOptionRow(
                     icon = if (track.id in state.favoriteIds) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     label = if (track.id in state.favoriteIds) "Remove from favorites" else "Add to favorites",
-                    iconTint = if (track.id in state.favoriteIds) VesperTeal else TextPrimary,
+                    iconTint = if (track.id in state.favoriteIds) palette.accent else TextPrimary,
                     onClick = {
                         onToggleFavorite(track.id)
                         trackForOptions = null
@@ -754,7 +1003,7 @@ fun LibraryScreen(
         }
     }
 
-    // Add to playlist picker dialog
+    // Add to playlist dialog
     trackForPlaylistPicker?.let { track ->
         AlertDialog(
             onDismissRequest = { trackForPlaylistPicker = null },
@@ -781,17 +1030,9 @@ fun LibraryScreen(
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                        contentDescription = null,
-                                        tint = VesperTealBright
-                                    )
+                                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = palette.accentBright)
                                     Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = playlist.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = TextPrimary
-                                    )
+                                    Text(playlist.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                             }
                         }
@@ -804,9 +1045,7 @@ fun LibraryScreen(
                         trackForPlaylistPicker = null
                         showCreatePlaylistDialog = true
                     }
-                ) {
-                    Text(stringResource(R.string.action_new_playlist), color = VesperTealBright)
-                }
+                ) { Text(stringResource(R.string.action_new_playlist), color = palette.accentBright) }
             },
             dismissButton = {
                 TextButton(onClick = { trackForPlaylistPicker = null }) {
@@ -816,7 +1055,6 @@ fun LibraryScreen(
         )
     }
 
-    // Create playlist dialog
     if (showCreatePlaylistDialog) {
         var playlistName by remember { mutableStateOf("") }
         AlertDialog(
@@ -832,11 +1070,11 @@ fun LibraryScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = VesperTeal,
+                        focusedBorderColor = palette.accent,
                         unfocusedBorderColor = GlassBorderLight,
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary,
-                        cursorColor = VesperTeal
+                        cursorColor = palette.accent
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -852,13 +1090,11 @@ fun LibraryScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VesperTeal,
-                        contentColor = TextOnTeal
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent
                     ),
                     modifier = Modifier.testTag("confirm_create_playlist_button")
-                ) {
-                    Text(stringResource(R.string.action_create))
-                }
+                ) { Text(stringResource(R.string.action_create)) }
             },
             dismissButton = {
                 TextButton(onClick = { showCreatePlaylistDialog = false }) {
@@ -870,11 +1106,41 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun InsightMiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+    val palette = LocalVesperAccent.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(GlassFill)
+            .border(1.dp, GlassBorderSubtle, RoundedCornerShape(14.dp))
+            .padding(vertical = 10.dp, horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.accentBright,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun LibraryGlassTabBar(
     selectedTab: LibraryTab,
     onSelect: (LibraryTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     val tabs = listOf(
         LibraryTab.SONGS to R.string.tab_songs,
         LibraryTab.ALBUMS to R.string.tab_albums,
@@ -894,18 +1160,15 @@ private fun LibraryGlassTabBar(
             val selected = tab == selectedTab
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = if (selected) VesperTeal else GlassFill,
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) VesperTealBright else GlassBorderLight
-                ),
+                color = if (selected) palette.accent else GlassFill,
+                border = BorderStroke(1.dp, if (selected) palette.accentBright else GlassBorderLight),
                 onClick = { onSelect(tab) },
                 modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
             ) {
                 Text(
                     text = stringResource(labelRes),
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) TextOnTeal else TextPrimary,
+                    color = if (selected) palette.onAccent else TextPrimary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
             }
@@ -922,15 +1185,18 @@ fun TrackGlassRow(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playCount: Int = 0,
+    showPlayCount: Boolean = false
 ) {
+    val palette = LocalVesperAccent.current
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("track_row_${track.id}"),
         shape = RoundedCornerShape(18.dp),
-        fillColor = if (isActive) VesperTealContainer else GlassFill,
-        borderColor = if (isActive) VesperTeal.copy(alpha = 0.52f) else GlassBorderSubtle,
+        fillColor = if (isActive) palette.accentContainer else GlassFill,
+        borderColor = if (isActive) palette.accent.copy(alpha = 0.52f) else GlassBorderSubtle,
         onClick = onClick
     ) {
         Row(
@@ -973,12 +1239,25 @@ fun TrackGlassRow(
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold
                         ),
-                        color = if (isActive) VesperTealBright else TextPrimary,
+                        color = if (isActive) palette.accentBright else TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (track.isPreview) {
+                    if (showPlayCount && playCount > 0) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = palette.accentContainer
+                        ) {
+                            Text(
+                                text = "$playCount×",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accentBright,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (track.isPreview) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -987,7 +1266,7 @@ fun TrackGlassRow(
                             Text(
                                 text = "Preview",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = VesperTealBright,
+                                color = palette.accentBright,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                             )
                         }
@@ -1007,7 +1286,7 @@ fun TrackGlassRow(
                 Icon(
                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = stringResource(R.string.action_favorite),
-                    tint = if (isFavorite) VesperTeal else TextMuted,
+                    tint = if (isFavorite) palette.accent else TextMuted,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1026,6 +1305,7 @@ fun TrackGlassRow(
 
 @Composable
 private fun AlbumGlassCard(album: AlbumGroup, onClick: () -> Unit) {
+    val palette = LocalVesperAccent.current
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -1052,13 +1332,13 @@ private fun AlbumGlassCard(album: AlbumGroup, onClick: () -> Unit) {
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(VesperDeepNight.copy(alpha = 0.68f))
-                        .border(1.dp, VesperTeal.copy(alpha = 0.6f), CircleShape),
+                        .border(1.dp, palette.accent.copy(alpha = 0.6f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = VesperTealBright,
+                        tint = palette.accentBright,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1084,10 +1364,8 @@ private fun AlbumGlassCard(album: AlbumGroup, onClick: () -> Unit) {
 
 @Composable
 private fun ArtistGlassRow(artist: ArtistGroup, onClick: () -> Unit) {
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick
-    ) {
+    val palette = LocalVesperAccent.current
+    GlassCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1102,12 +1380,7 @@ private fun ArtistGlassRow(artist: ArtistGroup, onClick: () -> Unit) {
                     .border(1.dp, GlassBorderLight, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Person,
-                    contentDescription = null,
-                    tint = VesperTealBright,
-                    modifier = Modifier.size(24.dp)
-                )
+                Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(24.dp))
             }
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1124,11 +1397,7 @@ private fun ArtistGlassRow(artist: ArtistGroup, onClick: () -> Unit) {
                     color = TextSecondary
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = VesperTealBright
-            )
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.accentBright)
         }
     }
 }
@@ -1139,10 +1408,8 @@ private fun PlaylistGlassRow(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick
-    ) {
+    val palette = LocalVesperAccent.current
+    GlassCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1157,11 +1424,7 @@ private fun PlaylistGlassRow(
                     .border(1.dp, GlassBorderSubtle, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                    contentDescription = null,
-                    tint = VesperTealBright
-                )
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = palette.accentBright)
             }
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1192,10 +1455,8 @@ private fun PlaylistGlassRow(
 
 @Composable
 private fun FolderGlassRow(folder: FolderGroup, onClick: () -> Unit) {
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick
-    ) {
+    val palette = LocalVesperAccent.current
+    GlassCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1206,15 +1467,11 @@ private fun FolderGlassRow(folder: FolderGroup, onClick: () -> Unit) {
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(VesperTealContainer)
-                    .border(1.dp, VesperTeal.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                    .background(palette.accentContainer)
+                    .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Folder,
-                    contentDescription = null,
-                    tint = VesperTealBright
-                )
+                Icon(Icons.Rounded.Folder, contentDescription = null, tint = palette.accentBright)
             }
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1231,11 +1488,7 @@ private fun FolderGlassRow(folder: FolderGroup, onClick: () -> Unit) {
                     color = TextSecondary
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = TextSecondary
-            )
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = TextSecondary)
         }
     }
 }
@@ -1248,11 +1501,10 @@ private fun CollectionDetailView(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onPlayAll: (List<Track>, Boolean) -> Unit,
     onToggleFavorite: (String) -> Unit,
-    onMoreOptions: (Track) -> Unit,
-    onDeletePlaylist: (PlaylistModel) -> Unit,
-    onRemoveFromPlaylist: (Long, String) -> Unit
+    onMoreOptions: (Track) -> Unit
 ) {
-    val tracks = remember(collection, state.allTracks, state.playlists, state.favoriteIds) {
+    val palette = LocalVesperAccent.current
+    val tracks = remember(collection, state.allTracks, state.playlists, state.favoriteIds, state.playHistory) {
         when (collection) {
             is CollectionFilter.Album -> state.allTracks.filter {
                 it.album.equals(collection.name, true) && it.artist.equals(collection.artist, true)
@@ -1268,6 +1520,12 @@ private fun CollectionDetailView(
                 state.allTracks.filter { it.id in ids }
             }
             is CollectionFilter.Favorites -> state.allTracks.filter { it.id in state.favoriteIds }
+            is CollectionFilter.RecentlyPlayed -> state.allTracks
+                .filter { (state.playHistory[it.id]?.lastPlayedAt ?: 0L) > 0L }
+                .sortedByDescending { state.playHistory[it.id]?.lastPlayedAt ?: 0L }
+            is CollectionFilter.MostPlayed -> state.allTracks
+                .filter { (state.playHistory[it.id]?.playCount ?: 0) > 0 }
+                .sortedByDescending { state.playHistory[it.id]?.playCount ?: 0 }
         }
     }
 
@@ -1279,6 +1537,8 @@ private fun CollectionDetailView(
         is CollectionFilter.Folder -> "${collection.name} • ${tracks.size} tracks"
         is CollectionFilter.Playlist -> "Offline playlist • ${tracks.size} tracks"
         is CollectionFilter.Favorites -> "Pinned favorites • ${tracks.size} tracks"
+        is CollectionFilter.RecentlyPlayed -> "Playback history • ${tracks.size} tracks"
+        is CollectionFilter.MostPlayed -> "Top rotation • ${tracks.size} tracks"
     }
 
     LazyColumn(
@@ -1313,19 +1573,15 @@ private fun CollectionDetailView(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
+                        Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { onPlayAll(tracks, false) },
                                 enabled = tracks.isNotEmpty(),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = VesperTeal,
-                                    contentColor = TextOnTeal
+                                    containerColor = palette.accent,
+                                    contentColor = palette.onAccent
                                 ),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
@@ -1359,18 +1615,9 @@ private fun CollectionDetailView(
                             .padding(28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = VesperTealBright,
-                            modifier = Modifier.size(34.dp)
-                        )
+                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(34.dp))
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = stringResource(R.string.empty_album_detail),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
+                        Text(stringResource(R.string.empty_album_detail), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                     }
                 }
             }
@@ -1381,6 +1628,8 @@ private fun CollectionDetailView(
                     isActive = state.currentTrack?.id == track.id,
                     isPlaying = state.isPlaying && state.currentTrack?.id == track.id,
                     isFavorite = track.id in state.favoriteIds,
+                    playCount = state.playHistory[track.id]?.playCount ?: 0,
+                    showPlayCount = collection is CollectionFilter.MostPlayed,
                     onClick = { onPlayTrack(track, tracks) },
                     onToggleFavorite = { onToggleFavorite(track.id) },
                     onMoreClick = { onMoreOptions(track) }
@@ -1397,16 +1646,14 @@ private fun OfflineEmptyLibraryState(
     onPickFolderClick: () -> Unit,
     onEnablePreviewsClick: () -> Unit
 ) {
+    val palette = LocalVesperAccent.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = bottomPadding),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
-            GlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp)
-            ) {
+            GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1443,8 +1690,8 @@ private fun OfflineEmptyLibraryState(
                     Button(
                         onClick = onScanDeviceClick,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = VesperTeal,
-                            contentColor = TextOnTeal
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -1481,7 +1728,7 @@ private fun OfflineEmptyLibraryState(
                     ) {
                         Text(
                             text = stringResource(R.string.action_load_previews),
-                            color = VesperTealBright,
+                            color = palette.accentBright,
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -1493,6 +1740,7 @@ private fun OfflineEmptyLibraryState(
 
 @Composable
 private fun SearchEmptyState(bottomPadding: Dp) {
+    val palette = LocalVesperAccent.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1507,21 +1755,12 @@ private fun SearchEmptyState(bottomPadding: Dp) {
                     .padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = VesperTealBright,
-                    modifier = Modifier.size(34.dp)
-                )
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.accentBright, modifier = Modifier.size(34.dp))
                 Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = stringResource(R.string.empty_search_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
+                Text(stringResource(R.string.empty_search_title), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.empty_search_subtitle),
+                    stringResource(R.string.empty_search_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -1559,4 +1798,6 @@ private fun collectionTitle(collection: CollectionFilter, playlists: List<Playli
         is CollectionFilter.Folder -> collection.name
         is CollectionFilter.Playlist -> playlists.find { it.id == collection.playlistId }?.name ?: "Playlist"
         is CollectionFilter.Favorites -> "Favorites"
+        is CollectionFilter.RecentlyPlayed -> "Recently Played"
+        is CollectionFilter.MostPlayed -> "Most Played"
     }

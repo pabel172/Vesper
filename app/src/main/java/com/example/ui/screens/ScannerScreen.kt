@@ -77,14 +77,11 @@ import com.example.ui.components.OfflineBadge
 import com.example.ui.theme.ErrorSoft
 import com.example.ui.theme.GlassBorderLight
 import com.example.ui.theme.GlassFill
+import com.example.ui.theme.LocalVesperAccent
 import com.example.ui.theme.SuccessTeal
 import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextOnTeal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VesperTeal
-import com.example.ui.theme.VesperTealBright
-import com.example.ui.theme.VesperTealContainer
 
 @Composable
 fun ScannerScreen(
@@ -104,6 +101,7 @@ fun ScannerScreen(
     onTogglePreviews: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     val totalSize = state.allTracks.sumOf { it.sizeBytes }
     val scanProg = state.scanProgress
 
@@ -155,8 +153,8 @@ fun ScannerScreen(
                         .fillMaxWidth()
                         .testTag("scanner_new_media_banner"),
                     shape = RoundedCornerShape(18.dp),
-                    fillColor = VesperTealContainer,
-                    borderColor = VesperTeal.copy(alpha = 0.55f),
+                    fillColor = palette.accentContainer,
+                    borderColor = palette.accent.copy(alpha = 0.55f),
                     onClick = onScanDeviceClick
                 ) {
                     Row(
@@ -168,14 +166,14 @@ fun ScannerScreen(
                         Icon(
                             imageVector = Icons.Rounded.NewReleases,
                             contentDescription = null,
-                            tint = VesperTealBright,
+                            tint = palette.accentBright,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = stringResource(R.string.scanner_new_media_detected),
                             style = MaterialTheme.typography.labelLarge,
-                            color = VesperTealBright,
+                            color = palette.accentBright,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -195,7 +193,7 @@ fun ScannerScreen(
                         .fillMaxWidth()
                         .testTag("scanner_progress_card"),
                     shape = RoundedCornerShape(22.dp),
-                    borderColor = VesperTeal.copy(alpha = 0.5f)
+                    borderColor = palette.accent.copy(alpha = 0.5f)
                 ) {
                     Column(
                         modifier = Modifier
@@ -209,7 +207,7 @@ fun ScannerScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
-                                color = VesperTealBright
+                                color = palette.accentBright
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
@@ -248,7 +246,7 @@ fun ScannerScreen(
                         if (scanProg.totalCount > 0) {
                             LinearProgressIndicator(
                                 progress = { scanProg.fraction },
-                                color = VesperTealBright,
+                                color = palette.accentBright,
                                 trackColor = Color.White.copy(alpha = 0.14f),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -257,7 +255,7 @@ fun ScannerScreen(
                             )
                         } else {
                             LinearProgressIndicator(
-                                color = VesperTealBright,
+                                color = palette.accentBright,
                                 trackColor = Color.White.copy(alpha = 0.14f),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -345,8 +343,8 @@ fun ScannerScreen(
                     Button(
                         onClick = onScanDeviceClick,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = VesperTeal,
-                            contentColor = TextOnTeal
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -358,7 +356,7 @@ fun ScannerScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = TextOnTeal
+                                color = palette.onAccent
                             )
                         } else {
                             Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -430,7 +428,7 @@ fun ScannerScreen(
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = null,
-                            tint = VesperTealBright,
+                            tint = palette.accentBright,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -479,7 +477,7 @@ fun ScannerScreen(
                     Text(
                         text = "$includedCount active",
                         style = MaterialTheme.typography.labelSmall,
-                        color = VesperTealBright
+                        color = palette.accentBright
                     )
                 }
             }
@@ -536,14 +534,14 @@ fun ScannerScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(VesperTealContainer)
-                            .border(1.dp, VesperTeal.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                            .background(palette.accentContainer)
+                            .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Spa,
                             contentDescription = null,
-                            tint = VesperTealBright
+                            tint = palette.accentBright
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
@@ -564,8 +562,8 @@ fun ScannerScreen(
                         checked = state.settings.previewsEnabled,
                         onCheckedChange = onTogglePreviews,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = TextOnTeal,
-                            checkedTrackColor = VesperTeal,
+                            checkedThumbColor = palette.onAccent,
+                            checkedTrackColor = palette.accent,
                             uncheckedThumbColor = TextPrimary,
                             uncheckedTrackColor = GlassFill
                         ),
@@ -597,7 +595,7 @@ fun ScannerScreen(
                         Icon(
                             imageVector = Icons.Rounded.Folder,
                             contentDescription = null,
-                            tint = VesperTealBright,
+                            tint = palette.accentBright,
                             modifier = Modifier.size(26.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -619,7 +617,7 @@ fun ScannerScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = stringResource(R.string.cd_scan_refresh),
-                                tint = VesperTealBright,
+                                tint = palette.accentBright,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -646,6 +644,7 @@ private fun PermissionStatusCard(
     onOpenSettings: () -> Unit,
     onRescan: () -> Unit
 ) {
+    val palette = LocalVesperAccent.current
     val isGranted = permissionState == AudioPermissionState.GRANTED
     val isPermanentlyDenied = permissionState == AudioPermissionState.PERMANENTLY_DENIED
     val isRationale = permissionState == AudioPermissionState.SHOW_RATIONALE
@@ -672,7 +671,7 @@ private fun PermissionStatusCard(
     val accentColor = when {
         isGranted -> SuccessTeal
         isPermanentlyDenied -> ErrorSoft
-        else -> VesperTealBright
+        else -> palette.accentBright
     }
 
     GlassCard(
@@ -680,7 +679,7 @@ private fun PermissionStatusCard(
             .fillMaxWidth()
             .testTag("permission_status_card"),
         shape = RoundedCornerShape(22.dp),
-        fillColor = if (isGranted) VesperTealContainer else GlassFill,
+        fillColor = if (isGranted) palette.accentContainer else GlassFill,
         borderColor = accentColor.copy(alpha = 0.45f)
     ) {
         Column(
@@ -728,7 +727,7 @@ private fun PermissionStatusCard(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = stringResource(R.string.cd_scan_refresh),
-                            tint = VesperTealBright
+                            tint = palette.accentBright
                         )
                     }
                 }
@@ -740,8 +739,8 @@ private fun PermissionStatusCard(
                     Button(
                         onClick = onOpenSettings,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = VesperTeal,
-                            contentColor = TextOnTeal
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
                         ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -757,8 +756,8 @@ private fun PermissionStatusCard(
                     Button(
                         onClick = onRequestPermission,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = VesperTeal,
-                            contentColor = TextOnTeal
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
                         ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -784,6 +783,7 @@ private fun FilterToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     testTag: String
 ) {
+    val palette = LocalVesperAccent.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -805,8 +805,8 @@ private fun FilterToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = TextOnTeal,
-                checkedTrackColor = VesperTeal,
+                checkedThumbColor = palette.onAccent,
+                checkedTrackColor = palette.accent,
                 uncheckedThumbColor = TextPrimary,
                 uncheckedTrackColor = GlassFill
             ),
@@ -821,6 +821,7 @@ private fun DiscoveredDeviceFolderCard(
     folder: DiscoveredDeviceFolder,
     onToggleIncluded: (Boolean) -> Unit
 ) {
+    val palette = LocalVesperAccent.current
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -839,10 +840,10 @@ private fun DiscoveredDeviceFolderCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (folder.isIncluded) VesperTealContainer else Color.White.copy(alpha = 0.08f))
+                    .background(if (folder.isIncluded) palette.accentContainer else Color.White.copy(alpha = 0.08f))
                     .border(
                         1.dp,
-                        if (folder.isIncluded) VesperTeal.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.12f),
+                        if (folder.isIncluded) palette.accent.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.12f),
                         RoundedCornerShape(14.dp)
                     ),
                 contentAlignment = Alignment.Center
@@ -850,7 +851,7 @@ private fun DiscoveredDeviceFolderCard(
                 Icon(
                     imageVector = Icons.Rounded.Folder,
                     contentDescription = null,
-                    tint = if (folder.isIncluded) VesperTealBright else TextMuted
+                    tint = if (folder.isIncluded) palette.accentBright else TextMuted
                 )
             }
 
@@ -885,7 +886,7 @@ private fun DiscoveredDeviceFolderCard(
                                 Text(
                                     text = fmt,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (folder.isIncluded) VesperTealBright else TextMuted,
+                                    color = if (folder.isIncluded) palette.accentBright else TextMuted,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -900,8 +901,8 @@ private fun DiscoveredDeviceFolderCard(
                 checked = folder.isIncluded,
                 onCheckedChange = onToggleIncluded,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = TextOnTeal,
-                    checkedTrackColor = VesperTeal,
+                    checkedThumbColor = palette.onAccent,
+                    checkedTrackColor = palette.accent,
                     uncheckedThumbColor = TextSecondary,
                     uncheckedTrackColor = GlassFill
                 )
@@ -912,6 +913,7 @@ private fun DiscoveredDeviceFolderCard(
 
 @Composable
 private fun StatMiniCard(label: String, value: String, modifier: Modifier = Modifier) {
+    val palette = LocalVesperAccent.current
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
@@ -924,7 +926,7 @@ private fun StatMiniCard(label: String, value: String, modifier: Modifier = Modi
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleMedium,
-                color = VesperTealBright,
+                color = palette.accentBright,
                 maxLines = 1
             )
             Text(

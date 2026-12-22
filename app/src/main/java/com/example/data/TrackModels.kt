@@ -90,6 +90,8 @@ sealed interface CollectionFilter {
     data class Playlist(val playlistId: Long) : CollectionFilter
     data class Folder(val path: String, val name: String) : CollectionFilter
     data object Favorites : CollectionFilter
+    data object RecentlyPlayed : CollectionFilter
+    data object MostPlayed : CollectionFilter
 }
 
 enum class AudioPermissionState {
@@ -126,6 +128,42 @@ data class MediaStoreScanOptions(
     val musicOnly: Boolean = true,
     val skipShortClips: Boolean = false,
     val minDurationMs: Long = 3_000L
+)
+
+enum class SongSortOrder(val label: String) {
+    TITLE("Title"),
+    ARTIST("Artist"),
+    RECENTLY_ADDED("Added"),
+    MOST_PLAYED("Most Played"),
+    RECENTLY_PLAYED("Recent"),
+    DURATION("Duration")
+}
+
+enum class AccentThemeMode(val label: String) {
+    DYNAMIC_ART("Album Art"),
+    TEAL("Teal"),
+    CORAL("Coral"),
+    AMBER("Amber"),
+    VIOLET("Violet")
+}
+
+data class LyricLine(
+    val timestampMs: Long,
+    val text: String
+)
+
+data class TrackLyrics(
+    val trackId: String,
+    val rawLrc: String,
+    val lines: List<LyricLine>,
+    val isSynced: Boolean
+)
+
+data class TrackPlayStats(
+    val trackId: String,
+    val playCount: Int,
+    val lastPlayedAt: Long,
+    val totalListenMs: Long
 )
 
 data class EqPreset(

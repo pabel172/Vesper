@@ -20,8 +20,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,13 +56,10 @@ import com.example.ui.components.GlassPillSlider
 import com.example.ui.components.VerticalGlassPillSlider
 import com.example.ui.theme.GlassBorderLight
 import com.example.ui.theme.GlassFill
+import com.example.ui.theme.LocalVesperAccent
 import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextOnTeal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VesperTeal
-import com.example.ui.theme.VesperTealBright
-import com.example.ui.theme.VesperTealContainer
 
 @Composable
 fun EqualizerScreen(
@@ -71,9 +71,13 @@ fun EqualizerScreen(
     onBassBoostChange: (Float) -> Unit,
     onStereoWidthChange: (Float) -> Unit,
     onPreampGainChange: (Float) -> Unit,
+    onSpeedChange: (Float) -> Unit,
+    onPitchChange: (Float) -> Unit,
+    onCrossfadeChange: (Int) -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     val eqEnabled = state.settings.eqEnabled
     val bands = state.settings.eqBands
 
@@ -115,8 +119,8 @@ fun EqualizerScreen(
                     checked = eqEnabled,
                     onCheckedChange = onToggleEnabled,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = TextOnTeal,
-                        checkedTrackColor = VesperTeal,
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = palette.accent,
                         uncheckedThumbColor = TextPrimary,
                         uncheckedTrackColor = GlassFill
                     ),
@@ -136,10 +140,10 @@ fun EqualizerScreen(
                     val active = state.settings.eqPresetName == preset.name
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = if (active) VesperTeal else GlassFill,
+                        color = if (active) palette.accent else GlassFill,
                         border = BorderStroke(
                             1.dp,
-                            if (active) VesperTealBright else GlassBorderLight
+                            if (active) palette.accentBright else GlassBorderLight
                         ),
                         onClick = { onSelectPreset(preset) },
                         modifier = Modifier.testTag("eq_preset_${preset.name.lowercase().replace(" ", "_")}")
@@ -147,7 +151,7 @@ fun EqualizerScreen(
                         Text(
                             text = preset.name,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (active) TextOnTeal else TextPrimary,
+                            color = if (active) palette.onAccent else TextPrimary,
                             modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp)
                         )
                     }
@@ -179,12 +183,12 @@ fun EqualizerScreen(
                         )
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (eqEnabled) VesperTealContainer else GlassFill
+                            color = if (eqEnabled) palette.accentContainer else GlassFill
                         ) {
                             Text(
                                 text = if (eqEnabled) "Active" else "Bypassed",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (eqEnabled) VesperTealBright else TextMuted,
+                                color = if (eqEnabled) palette.accentBright else TextMuted,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -192,7 +196,6 @@ fun EqualizerScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Band dB readouts
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly
@@ -203,7 +206,7 @@ fun EqualizerScreen(
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (eqEnabled) VesperTealBright else TextMuted,
+                                color = if (eqEnabled) palette.accentBright else TextMuted,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.width(56.dp)
                             )
@@ -212,7 +215,6 @@ fun EqualizerScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // 5-band pill sliders overlaid on top of a smooth glowing EQ curve
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -223,7 +225,6 @@ fun EqualizerScreen(
                             val usableH = size.height - padY * 2f
                             val stepX = size.width / bands.size.toFloat()
 
-                            // Horizontal hairline guides (+15, 0, -15)
                             listOf(0f, 0.5f, 1f).forEach { frac ->
                                 val y = padY + usableH * frac
                                 drawLine(
@@ -255,9 +256,9 @@ fun EqualizerScreen(
                                     path = curve,
                                     brush = Brush.horizontalGradient(
                                         listOf(
-                                            VesperTeal.copy(alpha = if (eqEnabled) 0.55f else 0.18f),
-                                            VesperTealBright.copy(alpha = if (eqEnabled) 0.65f else 0.2f),
-                                            VesperTeal.copy(alpha = if (eqEnabled) 0.55f else 0.18f)
+                                            palette.accent.copy(alpha = if (eqEnabled) 0.55f else 0.18f),
+                                            palette.accentBright.copy(alpha = if (eqEnabled) 0.65f else 0.2f),
+                                            palette.accent.copy(alpha = if (eqEnabled) 0.55f else 0.18f)
                                         )
                                     ),
                                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
@@ -286,7 +287,6 @@ fun EqualizerScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // Frequency labels
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly
@@ -305,6 +305,7 @@ fun EqualizerScreen(
             }
         }
 
+        // Spatial & Gain Effects
         item("eq_effects_card") {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -320,7 +321,7 @@ fun EqualizerScreen(
                         icon = Icons.Rounded.GraphicEq,
                         title = stringResource(R.string.eq_bass_boost),
                         value = state.settings.bassBoost,
-                        percentText = "${(state.settings.bassBoost * 100).toInt()}%",
+                        valueText = "${(state.settings.bassBoost * 100).toInt()}%",
                         onValueChange = onBassBoostChange,
                         testTag = "eq_bass_slider"
                     )
@@ -329,7 +330,7 @@ fun EqualizerScreen(
                         icon = Icons.Rounded.SurroundSound,
                         title = stringResource(R.string.eq_virtualizer),
                         value = state.settings.stereoWidth,
-                        percentText = "${(state.settings.stereoWidth * 100).toInt()}%",
+                        valueText = "${(state.settings.stereoWidth * 100).toInt()}%",
                         onValueChange = onStereoWidthChange,
                         testTag = "eq_width_slider"
                     )
@@ -339,9 +340,87 @@ fun EqualizerScreen(
                         title = stringResource(R.string.eq_preamp),
                         value = state.settings.preampGain,
                         valueRange = 0.1f..1f,
-                        percentText = "${(state.settings.preampGain * 100).toInt()}%",
+                        valueText = "${(state.settings.preampGain * 100).toInt()}%",
                         onValueChange = onPreampGainChange,
                         testTag = "eq_gain_slider"
+                    )
+                }
+            }
+        }
+
+        // Speed, Pitch & Gapless Crossfade controls
+        item("playback_tuning_card") {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "Playback & Transitions",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+
+                    EffectSliderRow(
+                        icon = Icons.Rounded.Speed,
+                        title = "Playback Speed",
+                        value = state.settings.playbackSpeed,
+                        valueRange = 0.5f..2.0f,
+                        valueText = "%.2fx".format(state.settings.playbackSpeed),
+                        onValueChange = onSpeedChange,
+                        testTag = "playback_speed_slider"
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                            val selected = kotlin.math.abs(state.settings.playbackSpeed - speed) < 0.03f
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) palette.accent else GlassFill,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) palette.accentBright else GlassBorderLight
+                                ),
+                                onClick = { onSpeedChange(speed) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (speed == 1.0f) "1x" else "${speed}x",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) palette.onAccent else TextPrimary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    EffectSliderRow(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "Pitch Shift",
+                        value = state.settings.playbackPitch,
+                        valueRange = 0.75f..1.5f,
+                        valueText = "%.2fx".format(state.settings.playbackPitch),
+                        onValueChange = onPitchChange,
+                        testTag = "playback_pitch_slider"
+                    )
+
+                    EffectSliderRow(
+                        icon = Icons.Rounded.SwapHoriz,
+                        title = "Gapless / Crossfade",
+                        value = state.settings.crossfadeSeconds.toFloat(),
+                        valueRange = 0f..8f,
+                        valueText = if (state.settings.crossfadeSeconds == 0) "Gapless" else "${state.settings.crossfadeSeconds}s fade",
+                        onValueChange = { onCrossfadeChange(it.toInt()) },
+                        testTag = "crossfade_slider"
                     )
                 }
             }
@@ -368,11 +447,12 @@ private fun EffectSliderRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     value: Float,
-    percentText: String,
+    valueText: String,
     onValueChange: (Float) -> Unit,
     testTag: String,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f
 ) {
+    val palette = LocalVesperAccent.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -381,7 +461,7 @@ private fun EffectSliderRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = VesperTealBright,
+                tint = palette.accentBright,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -392,9 +472,9 @@ private fun EffectSliderRow(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = percentText,
+                text = valueText,
                 style = MaterialTheme.typography.labelMedium,
-                color = VesperTealBright
+                color = palette.accentBright
             )
         }
         GlassPillSlider(

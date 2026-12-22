@@ -5,11 +5,15 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.IBinder
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.PlaybackControlListener
 import com.example.audio.VesperAudioPlayer
+import com.example.audio.VesperPlaybackService
+import com.example.data.AccentThemeMode
 import com.example.data.AlbumGroup
 import com.example.data.AmbientPreviewGenerator
 import com.example.data.ArtistGroup
@@ -21,6 +25,7 @@ import com.example.data.EqPreset
 import com.example.data.FolderGroup
 import com.example.data.LibraryTab
 import com.example.data.LocalAudioScanner
+import com.example.data.LrcParser
 import com.example.data.MainDestination
 import com.example.data.MediaStoreFolderScannerService
 import com.example.data.MediaStoreScanOptions
@@ -28,12 +33,18 @@ import com.example.data.MediaStoreScanProgress
 import com.example.data.PlaylistModel
 import com.example.data.RepeatMode
 import com.example.data.ScannedFolderEntity
+import com.example.data.SongSortOrder
 import com.example.data.Track
+import com.example.data.TrackLyrics
+import com.example.data.TrackPlayStats
 import com.example.data.VesperDatabase
 import com.example.data.VesperPreferences
 import com.example.data.VesperRepository
 import com.example.data.VesperSettings
 import com.example.data.pickFallbackArtRes
+import com.example.ui.theme.AlbumArtAccentExtractor
+import com.example.ui.theme.VesperAccentPalette
+import com.example.ui.theme.presetAccentPalette
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +61,13 @@ data class SleepTimerState(
     val endOfTrack: Boolean = false,
     val totalSeconds: Int = 15 * 60,
     val remainingSeconds: Int = 0
+)
+
+data class ListeningSummary(
+    val totalPlays: Int = 0,
+    val totalListenMs: Long = 0L,
+    val topArtist: String? = null,
+    val topTrackTitle: String? = null
 )
 
 data class VesperUiState(
@@ -73,6 +91,10 @@ data class VesperUiState(
     val folders: List<FolderGroup> = emptyList(),
     val playlists: List<PlaylistModel> = emptyList(),
     val favoriteIds: Set<String> = emptySet(),
+    val playHistory: Map<String, TrackPlayStats> = emptyMap(),
+    val listeningSummary: ListeningSummary = ListeningSummary(),
+    val currentLyrics: TrackLyrics? = null,
+    val accentPalette: VesperAccentPalette = VesperAccentPalette(),
     val scannedFolders: List<ScannedFolderEntity> = emptyList(),
     val queue: List<Track> = emptyList(),
     val currentTrack: Track? = null,
@@ -87,7 +109,7 @@ data class VesperUiState(
     val sleepTimer: SleepTimerState = SleepTimerState()
 )
 
-class VesperViewModel(application: Application) : AndroidViewModel(application) {
+class VesperViewModel(application: Application) : AndroidViewModel(application), PlaybackControlListener {
 
     private val repository = VesperRepository(
         dao = VesperDatabase.getInstance(application).vesperDao(),
@@ -99,7 +121,8 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     private val audioPlayer = VesperAudioPlayer(
         context = application,
         scope = viewModelScope,
-        onTrackCompleted = { handleTrackCompleted() }
+        onTrackCompleted = { handleTrackCompleted(fromCrossfade = false) },
+        onCrossfadeTrigger = { handleTrackCompleted(fromCrossfade = true) }
     )
 
     private val mediaStoreTracks = MutableStateFlow<List<Track>>(emptyList())
@@ -119,20 +142,27 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     private val queue = MutableStateFlow<List<Track>>(emptyList())
     private val currentTrack = MutableStateFlow<Track?>(null)
     private val sleepTimer = MutableStateFlow(SleepTimerState())
+    private val extractedPalette = MutableStateFlow(VesperAccentPalette())
     private var sleepJob: Job? = null
     private var bannerJob: Job? = null
+    private var listenAccumulatorJob: Job? = null
 
     private var scannerService: MediaStoreFolderScannerService? = null
-    private var isServiceBound = false
+    private var isScannerBound = false
     private var pendingScanOnBind = false
-    private var serviceCollectorsJob: Job? = null
+    private var scannerCollectorsJob: Job? = null
 
-    private val serviceConnection = object : ServiceConnection {
+    private var playbackService: VesperPlaybackService? = null
+    private var isPlaybackServiceBound = false
+    private var cachedNotificationArtTrackId: String? = null
+    private var cachedNotificationArt: Bitmap? = null
+
+    private val scannerConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? MediaStoreFolderScannerService.LocalBinder ?: return
             val boundService = binder.getService()
             scannerService = boundService
-            isServiceBound = true
+            isScannerBound = true
             observeScannerService(boundService)
 
             if (pendingScanOnBind && boundService.hasAudioPermission()) {
@@ -142,9 +172,26 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            serviceCollectorsJob?.cancel()
+            scannerCollectorsJob?.cancel()
             scannerService = null
-            isServiceBound = false
+            isScannerBound = false
+        }
+    }
+
+    private val playbackConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as? VesperPlaybackService.LocalBinder ?: return
+            val boundService = binder.getService()
+            playbackService = boundService
+            isPlaybackServiceBound = true
+            boundService.setControlListener(this@VesperViewModel)
+            syncPlaybackNotification()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            playbackService?.setControlListener(null)
+            playbackService = null
+            isPlaybackServiceBound = false
         }
     }
 
@@ -172,7 +219,9 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         val previews: List<Track>,
         val favorites: Set<String>,
         val playlists: List<PlaylistModel>,
-        val folders: List<ScannedFolderEntity>
+        val folders: List<ScannedFolderEntity>,
+        val history: Map<String, TrackPlayStats>,
+        val lyricsMap: Map<String, TrackLyrics>
     )
 
     private val navFlow = combine(
@@ -206,9 +255,22 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         repository.favoriteIdsFlow,
         repository.playlistsFlow
     ) { ms, imp, prev, favs, pl ->
-        LibrarySlice(ms, imp, prev, favs, pl, emptyList())
+        LibrarySlice(ms, imp, prev, favs, pl, emptyList(), emptyMap(), emptyMap())
     }.combine(repository.scannedFoldersFlow) { slice, folders ->
         slice.copy(folders = folders)
+    }.combine(repository.playHistoryMapFlow) { slice, history ->
+        slice.copy(history = history)
+    }.combine(repository.lyricsMapFlow) { slice, lyrics ->
+        slice.copy(lyricsMap = lyrics)
+    }
+
+    private val runtimeSlice = combine(
+        queue,
+        currentTrack,
+        sleepTimer,
+        extractedPalette
+    ) { q, curr, timer, palette ->
+        Pair(Pair(q, curr), Pair(timer, palette))
     }
 
     val uiState: StateFlow<VesperUiState> = combine(
@@ -219,14 +281,15 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         repository.settingsFlow
     ) { nav, scan, lib, telemetry, settings ->
         Triple(Triple(nav, scan, lib), telemetry, settings)
-    }.combine(combine(queue, currentTrack, sleepTimer) { q, curr, timer -> Triple(q, curr, timer) }) { left, right ->
+    }.combine(runtimeSlice) { left, right ->
         val (bundle, telemetry, settings) = left
         val (nav, scan, lib) = bundle
-        val (qList, curr, timer) = right
+        val (queueAndTrack, timerAndPalette) = right
+        val (qList, curr) = queueAndTrack
+        val (timer, dynamicPalette) = timerAndPalette
 
         val excluded = settings.excludedFolderPaths
         val visibleMediaStoreTracks = lib.mediaStore.filter { it.folderPath !in excluded }
-
         val mappedDeviceFolders = scan.deviceFolders.map { folder ->
             folder.copy(isIncluded = folder.path !in excluded)
         }
@@ -240,7 +303,7 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         }.distinctBy { it.id }
 
         val queryTrim = nav.query.trim().lowercase()
-        val filtered = if (queryTrim.isEmpty()) {
+        val matchedTracks = if (queryTrim.isEmpty()) {
             combinedTracks
         } else {
             combinedTracks.filter { track ->
@@ -250,6 +313,8 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
                     track.folderName.lowercase().contains(queryTrim)
             }
         }
+
+        val sortedTracks = sortTracks(matchedTracks, lib.history, settings.songSortOrder, settings.sortAscending)
 
         val albums = combinedTracks
             .groupBy { "${it.album.lowercase()}|${it.artist.lowercase()}" }
@@ -296,6 +361,20 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
             .sortedBy { it.name.lowercase() }
 
         val activeCurrent = curr ?: combinedTracks.firstOrNull()
+        val resolvedLyrics = activeCurrent?.let { track ->
+            lib.lyricsMap[track.id] ?: LrcParser.builtInPreviewLrc(track.id)?.let { raw ->
+                LrcParser.parse(track.id, raw)
+            }
+        }
+
+        val effectivePalette = if (settings.accentThemeMode == AccentThemeMode.DYNAMIC_ART) {
+            dynamicPalette
+        } else {
+            presetAccentPalette(settings.accentThemeMode)
+        }
+
+        val summary = computeListeningSummary(combinedTracks, lib.history)
+
         val mergedProgress = if (scan.progress.lastScanTimestampMs > 0L) {
             scan.progress
         } else {
@@ -317,12 +396,16 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
             searchQuery = nav.query,
             isPlayerExpanded = nav.playerExpanded,
             allTracks = combinedTracks,
-            filteredTracks = filtered,
+            filteredTracks = sortedTracks,
             albums = albums,
             artists = artists,
             folders = folders,
             playlists = lib.playlists,
             favoriteIds = lib.favorites,
+            playHistory = lib.history,
+            listeningSummary = summary,
+            currentLyrics = resolvedLyrics,
+            accentPalette = effectivePalette,
             scannedFolders = lib.folders,
             queue = qList.ifEmpty { combinedTracks },
             currentTrack = activeCurrent,
@@ -344,9 +427,29 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         bindScannerService()
+        bindPlaybackService()
         viewModelScope.launch {
             repository.settingsFlow.collect { settings ->
                 audioPlayer.applySettings(settings)
+            }
+        }
+        viewModelScope.launch {
+            audioPlayer.telemetry.collect { tel ->
+                syncPlaybackNotification(tel.isPlaying, tel.positionMs, tel.durationMs)
+                if (tel.isPlaying) {
+                    startListenAccumulator()
+                } else {
+                    stopListenAccumulator()
+                }
+            }
+        }
+        viewModelScope.launch {
+            currentTrack.collect { track ->
+                if (track != null) {
+                    extractAccentForTrack(track)
+                    loadNotificationArtForTrack(track)
+                    syncPlaybackNotification()
+                }
             }
         }
         viewModelScope.launch {
@@ -357,19 +460,89 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     private fun bindScannerService() {
         val app = getApplication<Application>()
         val intent = Intent(app, MediaStoreFolderScannerService::class.java)
-        runCatching {
-            app.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        runCatching { app.bindService(intent, scannerConnection, Context.BIND_AUTO_CREATE) }
+    }
+
+    private fun bindPlaybackService() {
+        val app = getApplication<Application>()
+        val intent = Intent(app, VesperPlaybackService::class.java)
+        runCatching { app.bindService(intent, playbackConnection, Context.BIND_AUTO_CREATE) }
+    }
+
+    private fun extractAccentForTrack(track: Track) {
+        viewModelScope.launch {
+            val palette = AlbumArtAccentExtractor.extractPalette(
+                context = getApplication(),
+                albumArtUri = track.albumArtUri,
+                fallbackArtRes = track.fallbackArtRes
+            )
+            extractedPalette.value = palette
         }
     }
 
-    private fun observeScannerService(service: MediaStoreFolderScannerService) {
-        serviceCollectorsJob?.cancel()
-        serviceCollectorsJob = viewModelScope.launch {
-            launch {
-                service.progress.collect { prog ->
-                    serviceProgress.value = prog
+    private fun loadNotificationArtForTrack(track: Track) {
+        if (cachedNotificationArtTrackId == track.id && cachedNotificationArt != null) return
+        viewModelScope.launch {
+            val bmp = AlbumArtAccentExtractor.loadNotificationArtwork(
+                context = getApplication(),
+                albumArtUri = track.albumArtUri,
+                fallbackArtRes = track.fallbackArtRes
+            )
+            cachedNotificationArtTrackId = track.id
+            cachedNotificationArt = bmp
+            syncPlaybackNotification()
+        }
+    }
+
+    private fun syncPlaybackNotification(
+        isPlaying: Boolean = audioPlayer.telemetry.value.isPlaying,
+        positionMs: Long = audioPlayer.telemetry.value.positionMs,
+        durationMs: Long = audioPlayer.telemetry.value.durationMs
+    ) {
+        val track = currentTrack.value ?: return
+        val art = if (cachedNotificationArtTrackId == track.id) cachedNotificationArt else null
+        playbackService?.updatePlayback(
+            track = track,
+            artwork = art,
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs.coerceAtLeast(track.durationMs),
+            playbackSpeed = uiState.value.settings.playbackSpeed
+        )
+    }
+
+    private fun startListenAccumulator() {
+        if (listenAccumulatorJob?.isActive == true) return
+        listenAccumulatorJob = viewModelScope.launch {
+            while (isActive) {
+                delay(5000L)
+                val activeId = currentTrack.value?.id
+                if (activeId != null && audioPlayer.telemetry.value.isPlaying) {
+                    repository.addTrackListenDuration(activeId, 5000L)
                 }
             }
+        }
+    }
+
+    private fun stopListenAccumulator() {
+        listenAccumulatorJob?.cancel()
+        listenAccumulatorJob = null
+    }
+
+    // PlaybackControlListener (lockscreen / notification / headset)
+    override fun onRemotePlayPause() = togglePlayPause()
+    override fun onRemoteNext() = playNext()
+    override fun onRemotePrevious() = playPrevious()
+    override fun onRemoteSeekTo(positionMs: Long) = seekTo(positionMs)
+    override fun onRemoteStop() {
+        audioPlayer.pause()
+        syncPlaybackNotification(isPlaying = false)
+    }
+
+    private fun observeScannerService(service: MediaStoreFolderScannerService) {
+        scannerCollectorsJob?.cancel()
+        scannerCollectorsJob = viewModelScope.launch {
+            launch { service.progress.collect { serviceProgress.value = it } }
             launch {
                 service.discoveredTracks.collect { tracks ->
                     mediaStoreTracks.value = tracks
@@ -379,11 +552,7 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             }
-            launch {
-                service.discoveredFolders.collect { folders ->
-                    rawDeviceFolders.value = folders
-                }
-            }
+            launch { service.discoveredFolders.collect { rawDeviceFolders.value = it } }
         }
     }
 
@@ -396,6 +565,7 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // Permission & scanning
     fun refreshPermissionState(
         granted: Boolean,
         shouldShowRationale: Boolean,
@@ -422,9 +592,7 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onPermissionRequestLaunched() {
-        viewModelScope.launch {
-            repository.markAudioPermissionRequested()
-        }
+        viewModelScope.launch { repository.markAudioPermissionRequested() }
     }
 
     fun onPermissionResult(granted: Boolean, shouldShowRationale: Boolean) {
@@ -448,9 +616,7 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun scanDeviceMusic() {
-        if (permissionState.value != AudioPermissionState.GRANTED) {
-            return
-        }
+        if (permissionState.value != AudioPermissionState.GRANTED) return
         val boundService = scannerService
         if (boundService != null) {
             triggerBoundMediaStoreScan()
@@ -490,25 +656,19 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     fun setScanMusicOnly(enabled: Boolean) {
         viewModelScope.launch {
             repository.setScanMusicOnly(enabled)
-            if (permissionState.value == AudioPermissionState.GRANTED) {
-                triggerBoundMediaStoreScan()
-            }
+            if (permissionState.value == AudioPermissionState.GRANTED) triggerBoundMediaStoreScan()
         }
     }
 
     fun setScanSkipShortClips(enabled: Boolean) {
         viewModelScope.launch {
             repository.setScanSkipShortClips(enabled)
-            if (permissionState.value == AudioPermissionState.GRANTED) {
-                triggerBoundMediaStoreScan()
-            }
+            if (permissionState.value == AudioPermissionState.GRANTED) triggerBoundMediaStoreScan()
         }
     }
 
     fun toggleDeviceFolderIncluded(folderPath: String, included: Boolean) {
-        viewModelScope.launch {
-            repository.setFolderExcluded(folderPath, excluded = !included)
-        }
+        viewModelScope.launch { repository.setFolderExcluded(folderPath, excluded = !included) }
     }
 
     fun scanFolderTree(treeUri: Uri) {
@@ -529,9 +689,7 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun rescanFolder(folder: ScannedFolderEntity) {
-        scanFolderTree(Uri.parse(folder.treeUri))
-    }
+    fun rescanFolder(folder: ScannedFolderEntity) = scanFolderTree(Uri.parse(folder.treeUri))
 
     fun removeScannedFolder(folder: ScannedFolderEntity) {
         viewModelScope.launch {
@@ -577,7 +735,7 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Navigation
+    // Navigation & sorting
     fun selectDestination(destination: MainDestination) {
         currentDestination.value = destination
         isPlayerExpanded.value = false
@@ -606,45 +764,64 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         searchQuery.value = query
     }
 
-    fun expandPlayer() {
-        if (uiState.value.currentTrack != null) {
-            isPlayerExpanded.value = true
+    fun selectSortOrder(order: SongSortOrder) {
+        val currentOrder = uiState.value.settings.songSortOrder
+        val currentAsc = uiState.value.settings.sortAscending
+        val nextAsc = if (currentOrder == order) {
+            !currentAsc
+        } else {
+            when (order) {
+                SongSortOrder.MOST_PLAYED, SongSortOrder.RECENTLY_PLAYED, SongSortOrder.RECENTLY_ADDED -> false
+                else -> true
+            }
         }
+        viewModelScope.launch { repository.setSongSort(order, nextAsc) }
+    }
+
+    fun setAccentThemeMode(mode: AccentThemeMode) {
+        viewModelScope.launch { repository.setAccentThemeMode(mode) }
+    }
+
+    fun expandPlayer() {
+        if (uiState.value.currentTrack != null) isPlayerExpanded.value = true
     }
 
     fun minimizePlayer() {
         isPlayerExpanded.value = false
     }
 
-    // Playback
-    fun playTrack(track: Track, contextQueue: List<Track> = uiState.value.allTracks) {
+    // Playback & Queue reordering
+    fun playTrack(track: Track, contextQueue: List<Track> = uiState.value.allTracks, useCrossfade: Boolean = false) {
         val newQueue = contextQueue.ifEmpty { listOf(track) }
         queue.value = newQueue
         currentTrack.value = track
-        audioPlayer.playTrack(track, autoStart = true)
+        audioPlayer.playTrack(track, autoStart = true, useCrossfade = useCrossfade)
+        viewModelScope.launch { repository.recordTrackStarted(track.id) }
     }
 
     fun playAll(tracks: List<Track>, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
         val playQueue = if (shuffle) tracks.shuffled() else tracks
-        viewModelScope.launch {
-            repository.setShuffle(shuffle)
-        }
-        playTrack(playQueue.first(), playQueue)
+        viewModelScope.launch { repository.setShuffle(shuffle) }
+        playTrack(playQueue.first(), playQueue, useCrossfade = false)
     }
 
     fun togglePlayPause() {
-        val active = currentTrack.value ?: uiState.value.allTracks.firstOrNull()
-        if (active == null) return
+        val active = currentTrack.value ?: uiState.value.allTracks.firstOrNull() ?: return
+        val wasUninitialized = currentTrack.value == null
         currentTrack.value = active
         audioPlayer.togglePlayPause(fallbackTrack = active)
+        if (wasUninitialized) {
+            viewModelScope.launch { repository.recordTrackStarted(active.id) }
+        }
     }
 
     fun seekTo(positionMs: Long) {
         audioPlayer.seekTo(positionMs)
+        syncPlaybackNotification(positionMs = positionMs)
     }
 
-    fun playNext() {
+    fun playNext(useCrossfade: Boolean = false) {
         val list = uiState.value.queue.ifEmpty { uiState.value.allTracks }
         if (list.isEmpty()) return
         val curr = currentTrack.value
@@ -655,7 +832,8 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
             list[(idx + 1).mod(list.size)]
         }
         currentTrack.value = nextTrack
-        audioPlayer.playTrack(nextTrack, autoStart = true)
+        audioPlayer.playTrack(nextTrack, autoStart = true, useCrossfade = useCrossfade)
+        viewModelScope.launch { repository.recordTrackStarted(nextTrack.id) }
     }
 
     fun playPrevious() {
@@ -669,7 +847,8 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         val prevIdx = if (idx <= 0) list.lastIndex else idx - 1
         val prevTrack = list[prevIdx]
         currentTrack.value = prevTrack
-        audioPlayer.playTrack(prevTrack, autoStart = true)
+        audioPlayer.playTrack(prevTrack, autoStart = true, useCrossfade = false)
+        viewModelScope.launch { repository.recordTrackStarted(prevTrack.id) }
     }
 
     fun enqueueNext(track: Track) {
@@ -683,21 +862,40 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         showBanner("\"${track.title}\" will play next.")
     }
 
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val list = uiState.value.queue.toMutableList()
+        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return
+        val moved = list.removeAt(fromIndex)
+        list.add(toIndex, moved)
+        queue.value = list
+    }
+
+    fun removeFromQueue(trackId: String) {
+        val list = uiState.value.queue.toMutableList()
+        if (list.size <= 1) return
+        list.removeAll { it.id == trackId }
+        queue.value = list
+    }
+
+    fun shuffleQueue() {
+        val curr = currentTrack.value
+        val others = uiState.value.queue.filter { it.id != curr?.id }.shuffled()
+        queue.value = if (curr != null) listOf(curr) + others else others
+        showBanner("Queue shuffled.")
+    }
+
     fun toggleShuffle() {
-        viewModelScope.launch {
-            repository.setShuffle(!uiState.value.settings.shuffleEnabled)
-        }
+        viewModelScope.launch { repository.setShuffle(!uiState.value.settings.shuffleEnabled) }
     }
 
     fun cycleRepeatMode() {
-        viewModelScope.launch {
-            repository.setRepeatMode(uiState.value.settings.repeatMode.next())
-        }
+        viewModelScope.launch { repository.setRepeatMode(uiState.value.settings.repeatMode.next()) }
     }
 
-    private fun handleTrackCompleted() {
+    private fun handleTrackCompleted(fromCrossfade: Boolean) {
         val timer = sleepTimer.value
         if (timer.isActive && timer.endOfTrack) {
+            if (fromCrossfade) return
             cancelSleepTimer()
             audioPlayer.pause()
             showBanner("Sleep timer paused playback.")
@@ -709,25 +907,62 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
 
         when (uiState.value.settings.repeatMode) {
             RepeatMode.ONE -> {
-                currentTrack.value?.let { audioPlayer.playTrack(it, autoStart = true) }
+                if (fromCrossfade) return
+                currentTrack.value?.let {
+                    audioPlayer.playTrack(it, autoStart = true, useCrossfade = false)
+                    viewModelScope.launch { repository.recordTrackStarted(it.id) }
+                }
             }
             RepeatMode.ALL -> {
-                playNext()
+                playNext(useCrossfade = fromCrossfade)
             }
             RepeatMode.OFF -> {
                 if (uiState.value.settings.shuffleEnabled && list.size > 1) {
-                    playNext()
+                    playNext(useCrossfade = fromCrossfade)
                 } else {
                     val idx = list.indexOfFirst { it.id == currentTrack.value?.id }
                     if (idx >= 0 && idx < list.lastIndex) {
                         val nextTrack = list[idx + 1]
                         currentTrack.value = nextTrack
-                        audioPlayer.playTrack(nextTrack, autoStart = true)
-                    } else {
+                        audioPlayer.playTrack(nextTrack, autoStart = true, useCrossfade = fromCrossfade)
+                        viewModelScope.launch { repository.recordTrackStarted(nextTrack.id) }
+                    } else if (!fromCrossfade) {
                         audioPlayer.pause()
                     }
                 }
             }
+        }
+    }
+
+    // Lyrics
+    fun importLyricsForCurrentTrack(uri: Uri) {
+        val track = currentTrack.value ?: return
+        viewModelScope.launch {
+            val parsed = repository.importLyricsFromUri(getApplication(), track.id, uri)
+            if (parsed != null) {
+                showBanner(
+                    if (parsed.isSynced) "Imported synced lyrics (${parsed.lines.size} lines)."
+                    else "Imported lyrics (${parsed.lines.size} lines)."
+                )
+            } else {
+                showBanner("Could not read that lyrics file.")
+            }
+        }
+    }
+
+    fun removeLyricsForCurrentTrack() {
+        val track = currentTrack.value ?: return
+        viewModelScope.launch {
+            repository.deleteLyrics(track.id)
+            showBanner("Removed custom lyrics.")
+        }
+    }
+
+    // History
+    fun clearPlayHistory() {
+        viewModelScope.launch {
+            repository.clearPlayHistory()
+            showBanner("Listening history cleared.")
         }
     }
 
@@ -768,12 +1003,10 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun removeTrackFromPlaylist(playlistId: Long, trackId: String) {
-        viewModelScope.launch {
-            repository.removeTrackFromPlaylist(playlistId, trackId)
-        }
+        viewModelScope.launch { repository.removeTrackFromPlaylist(playlistId, trackId) }
     }
 
-    // Equalizer
+    // Equalizer, Speed, Pitch, Crossfade
     fun setEqEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setEqEnabled(enabled) }
     }
@@ -807,12 +1040,27 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.setPreampGain(value) }
     }
 
+    fun updatePlaybackSpeed(speed: Float) {
+        viewModelScope.launch { repository.setPlaybackSpeed(speed) }
+    }
+
+    fun updatePlaybackPitch(pitch: Float) {
+        viewModelScope.launch { repository.setPlaybackPitch(pitch) }
+    }
+
+    fun updateCrossfadeSeconds(seconds: Int) {
+        viewModelScope.launch { repository.setCrossfadeSeconds(seconds) }
+    }
+
     fun resetEqualizer() {
         viewModelScope.launch {
             repository.setEqBands("Flat", listOf(0f, 0f, 0f, 0f, 0f))
             repository.setBassBoost(0f)
             repository.setStereoWidth(0f)
             repository.setPreampGain(0.85f)
+            repository.setPlaybackSpeed(1.0f)
+            repository.setPlaybackPitch(1.0f)
+            repository.setCrossfadeSeconds(2)
         }
     }
 
@@ -893,12 +1141,60 @@ class VesperViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun sortTracks(
+        tracks: List<Track>,
+        history: Map<String, TrackPlayStats>,
+        order: SongSortOrder,
+        ascending: Boolean
+    ): List<Track> {
+        val comparator: Comparator<Track> = when (order) {
+            SongSortOrder.TITLE -> compareBy { it.title.lowercase() }
+            SongSortOrder.ARTIST -> compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
+            SongSortOrder.RECENTLY_ADDED -> compareBy { it.dateAdded }
+            SongSortOrder.MOST_PLAYED -> compareBy<Track> { history[it.id]?.playCount ?: 0 }.thenBy { it.title.lowercase() }
+            SongSortOrder.RECENTLY_PLAYED -> compareBy<Track> { history[it.id]?.lastPlayedAt ?: 0L }.thenBy { it.title.lowercase() }
+            SongSortOrder.DURATION -> compareBy { it.durationMs }
+        }
+        val sorted = tracks.sortedWith(comparator)
+        return if (ascending) sorted else sorted.reversed()
+    }
+
+    private fun computeListeningSummary(
+        tracks: List<Track>,
+        history: Map<String, TrackPlayStats>
+    ): ListeningSummary {
+        if (history.isEmpty()) return ListeningSummary()
+        val byId = tracks.associateBy { it.id }
+        val totalPlays = history.values.sumOf { it.playCount }
+        val totalMs = history.values.sumOf { it.totalListenMs }
+        val topEntry = history.values.maxByOrNull { it.playCount }
+        val topTrackTitle = topEntry?.let { byId[it.trackId]?.title }
+        val artistScores = mutableMapOf<String, Int>()
+        history.values.forEach { stat ->
+            val artist = byId[stat.trackId]?.artist ?: return@forEach
+            artistScores[artist] = (artistScores[artist] ?: 0) + stat.playCount
+        }
+        val topArtist = artistScores.maxByOrNull { it.value }?.key
+        return ListeningSummary(
+            totalPlays = totalPlays,
+            totalListenMs = totalMs,
+            topArtist = topArtist,
+            topTrackTitle = topTrackTitle
+        )
+    }
+
     override fun onCleared() {
         super.onCleared()
-        serviceCollectorsJob?.cancel()
-        if (isServiceBound) {
-            runCatching { getApplication<Application>().unbindService(serviceConnection) }
-            isServiceBound = false
+        stopListenAccumulator()
+        scannerCollectorsJob?.cancel()
+        if (isScannerBound) {
+            runCatching { getApplication<Application>().unbindService(scannerConnection) }
+            isScannerBound = false
+        }
+        if (isPlaybackServiceBound) {
+            playbackService?.setControlListener(null)
+            runCatching { getApplication<Application>().unbindService(playbackConnection) }
+            isPlaybackServiceBound = false
         }
         sleepJob?.cancel()
         audioPlayer.release()

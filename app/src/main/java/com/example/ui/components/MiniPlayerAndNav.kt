@@ -62,13 +62,11 @@ import com.example.data.MainDestination
 import com.example.data.Track
 import com.example.ui.theme.GlassBorderLight
 import com.example.ui.theme.GlassPanelBg
+import com.example.ui.theme.LocalVesperAccent
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VesperDeepNight
 import com.example.ui.theme.VesperPurple
-import com.example.ui.theme.VesperTeal
-import com.example.ui.theme.VesperTealBright
-import com.example.ui.theme.VesperTealContainer
 
 @Composable
 fun FrostedMiniPlayer(
@@ -83,6 +81,7 @@ fun FrostedMiniPlayer(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = modifier
@@ -92,12 +91,11 @@ fun FrostedMiniPlayer(
             .border(1.dp, GlassBorderLight, shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(color = VesperTeal.copy(alpha = 0.3f)),
+                indication = ripple(color = palette.accent.copy(alpha = 0.3f)),
                 onClick = onExpand
             )
             .testTag("mini_player")
     ) {
-        // Blurred album art carried over into the mini-player surface
         val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Modifier.blur(26.dp)
         } else Modifier
@@ -136,7 +134,6 @@ fun FrostedMiniPlayer(
         }
 
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Slim teal progress line hugging the top glass rim
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -149,7 +146,7 @@ fun FrostedMiniPlayer(
                         .fillMaxHeight()
                         .background(
                             Brush.horizontalGradient(
-                                colors = listOf(VesperTeal, VesperTealBright)
+                                colors = listOf(palette.accent, palette.accentBright)
                             )
                         )
                 )
@@ -188,7 +185,7 @@ fun FrostedMiniPlayer(
                             Icon(
                                 imageVector = Icons.Rounded.Bedtime,
                                 contentDescription = null,
-                                tint = VesperTealBright,
+                                tint = palette.accentBright,
                                 modifier = Modifier.size(13.dp)
                             )
                         }
@@ -210,7 +207,7 @@ fun FrostedMiniPlayer(
                     Icon(
                         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = stringResource(R.string.action_favorite),
-                        tint = if (isFavorite) VesperTeal else TextSecondary,
+                        tint = if (isFavorite) palette.accent else TextSecondary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -223,14 +220,14 @@ fun FrostedMiniPlayer(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(VesperTealContainer)
-                            .border(1.dp, VesperTeal.copy(alpha = 0.55f), CircleShape),
+                            .background(palette.accentContainer)
+                            .border(1.dp, palette.accent.copy(alpha = 0.55f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = stringResource(if (isPlaying) R.string.cd_pause else R.string.cd_play),
-                            tint = VesperTealBright,
+                            tint = palette.accentBright,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -298,6 +295,7 @@ fun FrostedBottomNavBar(
     onSelect: (MainDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -328,12 +326,12 @@ fun FrostedBottomNavBar(
                 navItems.forEach { item ->
                     val selected = current == item.destination
                     val contentColor by animateColorAsState(
-                        targetValue = if (selected) VesperTealBright else TextSecondary,
+                        targetValue = if (selected) palette.accentBright else TextSecondary,
                         animationSpec = tween(200),
                         label = "nav_color"
                     )
                     val bgColor by animateColorAsState(
-                        targetValue = if (selected) VesperTealContainer else Color.Transparent,
+                        targetValue = if (selected) palette.accentContainer else Color.Transparent,
                         animationSpec = tween(200),
                         label = "nav_bg"
                     )
@@ -345,7 +343,7 @@ fun FrostedBottomNavBar(
                             .background(bgColor)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
-                                indication = ripple(color = VesperTeal.copy(alpha = 0.3f)),
+                                indication = ripple(color = palette.accent.copy(alpha = 0.3f)),
                                 onClick = { onSelect(item.destination) }
                             )
                             .padding(vertical = 8.dp)
@@ -369,7 +367,7 @@ fun FrostedBottomNavBar(
                                             .size(7.dp)
                                             .align(Alignment.TopEnd)
                                             .clip(CircleShape)
-                                            .background(VesperTeal)
+                                            .background(palette.accent)
                                     )
                                 }
                             }
@@ -395,6 +393,7 @@ fun FrostedNavRail(
     onSelect: (MainDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     GlassCard(
         modifier = modifier
             .fillMaxHeight()
@@ -413,8 +412,8 @@ fun FrostedNavRail(
         ) {
             navItems.forEach { item ->
                 val selected = current == item.destination
-                val tint = if (selected) VesperTealBright else TextSecondary
-                val bg = if (selected) VesperTealContainer else Color.Transparent
+                val tint = if (selected) palette.accentBright else TextSecondary
+                val bg = if (selected) palette.accentContainer else Color.Transparent
 
                 Box(
                     modifier = Modifier
@@ -423,7 +422,7 @@ fun FrostedNavRail(
                         .background(bg)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
-                            indication = ripple(color = VesperTeal.copy(alpha = 0.3f)),
+                            indication = ripple(color = palette.accent.copy(alpha = 0.3f)),
                             onClick = { onSelect(item.destination) }
                         )
                         .testTag(item.tag),
@@ -443,7 +442,7 @@ fun FrostedNavRail(
                                         .size(7.dp)
                                         .align(Alignment.TopEnd)
                                         .clip(CircleShape)
-                                        .background(VesperTeal)
+                                        .background(palette.accent)
                                 )
                             }
                         }

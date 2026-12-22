@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -14,6 +15,23 @@ class VesperRepository(
     val settingsFlow: Flow<VesperSettings> = preferences.settingsFlow
 
     val favoriteIdsFlow: Flow<Set<String>> = dao.observeFavoriteIds().map { it.toSet() }
+
+    val playHistoryMapFlow: Flow<Map<String, TrackPlayStats>> = dao.observePlayHistory().map { list ->
+        list.associate { entity ->
+            entity.trackId to TrackPlayStats(
+                trackId = entity.trackId,
+                playCount = entity.playCount,
+                lastPlayedAt = entity.lastPlayedAt,
+                totalListenMs = entity.totalListenMs
+            )
+        }
+    }
+
+    val lyricsMapFlow: Flow<Map<String, TrackLyrics>> = dao.observeAllLyrics().map { list ->
+        list.associate { entity ->
+            entity.trackId to LrcParser.parse(entity.trackId, entity.rawLrc)
+        }
+    }
 
     val playlistsFlow: Flow<List<PlaylistModel>> = combine(
         dao.observePlaylists(),
@@ -116,11 +134,58 @@ class VesperRepository(
         dao.removeTrackFromPlaylist(playlistId, trackId)
     }
 
+    // Play history stats
+    suspend fun recordTrackStarted(trackId: String) {
+        val existing = dao.getPlayHistory(trackId)
+        val updated = PlayHistoryEntity(
+            trackId = trackId,
+            playCount = (existing?.playCount ?: 0) + 1,
+            lastPlayedAt = System.currentTimeMillis(),
+            totalListenMs = existing?.totalListenMs ?: 0L
+        )
+        dao.upsertPlayHistory(updated)
+    }
+
+    suspend fun addTrackListenDuration(trackId: String, deltaMs: Long) {
+        if (deltaMs <= 0L) return
+        val existing = dao.getPlayHistory(trackId)
+        val updated = PlayHistoryEntity(
+            trackId = trackId,
+            playCount = existing?.playCount ?: 1,
+            lastPlayedAt = System.currentTimeMillis(),
+            totalListenMs = (existing?.totalListenMs ?: 0L) + deltaMs
+        )
+        dao.upsertPlayHistory(updated)
+    }
+
+    suspend fun clearPlayHistory() {
+        dao.clearPlayHistory()
+    }
+
+    // Synced LRC lyrics
+    suspend fun importLyricsFromUri(context: Context, trackId: String, uri: Uri): TrackLyrics? {
+        val text = LrcParser.readTextFromUri(context, uri) ?: return null
+        dao.upsertLyrics(TrackLyricsEntity(trackId = trackId, rawLrc = text))
+        return LrcParser.parse(trackId, text)
+    }
+
+    suspend fun saveRawLyrics(trackId: String, rawLrc: String) {
+        dao.upsertLyrics(TrackLyricsEntity(trackId = trackId, rawLrc = rawLrc))
+    }
+
+    suspend fun deleteLyrics(trackId: String) {
+        dao.deleteLyrics(trackId)
+    }
+
+    // Preferences
     suspend fun setEqEnabled(enabled: Boolean) = preferences.updateEqEnabled(enabled)
     suspend fun setEqBands(presetName: String, bands: List<Float>) = preferences.updateEqBands(presetName, bands)
     suspend fun setBassBoost(value: Float) = preferences.updateBassBoost(value)
     suspend fun setStereoWidth(value: Float) = preferences.updateStereoWidth(value)
     suspend fun setPreampGain(value: Float) = preferences.updatePreampGain(value)
+    suspend fun setPlaybackSpeed(speed: Float) = preferences.updatePlaybackSpeed(speed)
+    suspend fun setPlaybackPitch(pitch: Float) = preferences.updatePlaybackPitch(pitch)
+    suspend fun setCrossfadeSeconds(seconds: Int) = preferences.updateCrossfadeSeconds(seconds)
     suspend fun setShuffle(enabled: Boolean) = preferences.updateShuffle(enabled)
     suspend fun setRepeatMode(mode: RepeatMode) = preferences.updateRepeatMode(mode)
     suspend fun setSleepFadeOut(enabled: Boolean) = preferences.updateSleepFadeOut(enabled)
@@ -131,4 +196,6 @@ class VesperRepository(
         preferences.setFolderExcluded(folderPath, excluded)
     suspend fun markAudioPermissionRequested() = preferences.markAudioPermissionRequested()
     suspend fun setLastDeviceScanMs(timestampMs: Long) = preferences.updateLastDeviceScanMs(timestampMs)
+    suspend fun setSongSort(order: SongSortOrder, ascending: Boolean) = preferences.updateSongSort(order, ascending)
+    suspend fun setAccentThemeMode(mode: AccentThemeMode) = preferences.updateAccentThemeMode(mode)
 }

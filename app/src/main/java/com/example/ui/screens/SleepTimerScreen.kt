@@ -56,11 +56,9 @@ import com.example.ui.components.GlassPillSlider
 import com.example.ui.theme.ErrorSoft
 import com.example.ui.theme.GlassBorderLight
 import com.example.ui.theme.GlassFill
-import com.example.ui.theme.TextOnTeal
+import com.example.ui.theme.LocalVesperAccent
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VesperTeal
-import com.example.ui.theme.VesperTealBright
 
 @Composable
 fun SleepTimerScreen(
@@ -72,6 +70,7 @@ fun SleepTimerScreen(
     onToggleFadeOut: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     val timer = state.sleepTimer
     var selectedMinutes by remember { mutableFloatStateOf(20f) }
 
@@ -151,7 +150,7 @@ fun SleepTimerScreen(
                             // Active luminous teal sweep arc
                             drawArc(
                                 brush = Brush.sweepGradient(
-                                    colors = listOf(VesperTeal, VesperTealBright, VesperTeal)
+                                    colors = listOf(palette.accent, palette.accentBright, palette.accent)
                                 ),
                                 startAngle = -90f,
                                 sweepAngle = 360f * dialProgress,
@@ -166,7 +165,7 @@ fun SleepTimerScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Bedtime,
                                 contentDescription = null,
-                                tint = VesperTealBright,
+                                tint = palette.accentBright,
                                 modifier = Modifier.size(28.dp)
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -179,7 +178,7 @@ fun SleepTimerScreen(
                             Text(
                                 text = if (timer.isActive) "Active countdown" else "Ready to start",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (timer.isActive) VesperTealBright else TextSecondary
+                                color = if (timer.isActive) palette.accentBright else TextSecondary
                             )
                         }
                     }
@@ -202,7 +201,7 @@ fun SleepTimerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("1 min", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                        Text("${selectedMinutes.toInt()} min", style = MaterialTheme.typography.labelSmall, color = VesperTealBright)
+                        Text("${selectedMinutes.toInt()} min", style = MaterialTheme.typography.labelSmall, color = palette.accentBright)
                         Text("90 min", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                     }
 
@@ -230,8 +229,8 @@ fun SleepTimerScreen(
                         Button(
                             onClick = { onStartMinutes(selectedMinutes.toInt()) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = VesperTeal,
-                                contentColor = TextOnTeal
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent
                             ),
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
@@ -323,7 +322,7 @@ fun SleepTimerScreen(
                         Icon(
                             imageVector = Icons.Rounded.VolumeDown,
                             contentDescription = null,
-                            tint = VesperTealBright
+                            tint = palette.accentBright
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -342,8 +341,8 @@ fun SleepTimerScreen(
                             checked = state.settings.sleepFadeOut,
                             onCheckedChange = onToggleFadeOut,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = TextOnTeal,
-                                checkedTrackColor = VesperTeal,
+                                checkedThumbColor = palette.onAccent,
+                                checkedTrackColor = palette.accent,
                                 uncheckedThumbColor = TextPrimary,
                                 uncheckedTrackColor = GlassFill
                             ),
@@ -381,17 +380,18 @@ private fun PresetChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalVesperAccent.current
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) VesperTeal else GlassFill,
-        border = BorderStroke(1.dp, if (selected) VesperTealBright else GlassBorderLight),
+        color = if (selected) palette.accent else GlassFill,
+        border = BorderStroke(1.dp, if (selected) palette.accentBright else GlassBorderLight),
         onClick = onClick
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) TextOnTeal else TextPrimary,
+            color = if (selected) palette.onAccent else TextPrimary,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(vertical = 12.dp)
         )

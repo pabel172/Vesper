@@ -71,17 +71,11 @@ import com.example.ui.theme.GlassFill
 import com.example.ui.theme.GlassFillSubtle
 import com.example.ui.theme.GlassSheenBottom
 import com.example.ui.theme.GlassSheenTop
+import com.example.ui.theme.LocalVesperAccent
 import com.example.ui.theme.VesperDeepNight
 import com.example.ui.theme.VesperIndigo
 import com.example.ui.theme.VesperPurple
-import com.example.ui.theme.VesperTeal
-import com.example.ui.theme.VesperTealBright
-import com.example.ui.theme.VesperTealContainer
 
-/**
- * Full-bleed deep purple-to-indigo backdrop enriched with softly blurred album art.
- * Uses real RenderEffect blur on Android 12+ and layered frosted tint scrims on older APIs.
- */
 @Composable
 fun VesperBackdrop(
     albumArtUri: String?,
@@ -91,6 +85,8 @@ fun VesperBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val palette = LocalVesperAccent.current
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -121,16 +117,16 @@ fun VesperBackdrop(
             }
         }
 
-        // Ambient specular glow orbs for genuine frosted glass depth on all API levels
+        // Dynamic radial glow orbs synced to the active album-art accent palette
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        VesperTeal.copy(alpha = 0.14f),
+                        palette.accent.copy(alpha = 0.16f),
                         Color.Transparent
                     ),
                     center = Offset(size.width * 0.15f, size.height * 0.12f),
-                    radius = size.maxDimension * 0.55f
+                    radius = size.maxDimension * 0.56f
                 )
             )
             drawCircle(
@@ -155,7 +151,6 @@ fun VesperBackdrop(
             )
         }
 
-        // Soft top-to-bottom legibility scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -174,9 +169,6 @@ fun VesperBackdrop(
     }
 }
 
-/**
- * Translucent frosted glass card with diagonal specular sheen and crisp 1dp border.
- */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
@@ -186,10 +178,11 @@ fun GlassCard(
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val palette = LocalVesperAccent.current
     val clickMod = if (onClick != null) {
         Modifier.clickable(
             interactionSource = remember { MutableInteractionSource() },
-            indication = ripple(color = VesperTeal.copy(alpha = 0.35f)),
+            indication = ripple(color = palette.accent.copy(alpha = 0.35f)),
             onClick = onClick
         )
     } else {
@@ -215,11 +208,12 @@ fun GlassCard(
 
 @Composable
 fun OfflineBadge(modifier: Modifier = Modifier) {
+    val palette = LocalVesperAccent.current
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = VesperTealContainer,
-        border = BorderStroke(1.dp, VesperTeal.copy(alpha = 0.38f))
+        color = palette.accentContainer,
+        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.38f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -228,14 +222,14 @@ fun OfflineBadge(modifier: Modifier = Modifier) {
             Icon(
                 imageVector = Icons.Rounded.CloudOff,
                 contentDescription = null,
-                tint = VesperTealBright,
+                tint = palette.accentBright,
                 modifier = Modifier.size(13.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = stringResource(R.string.badge_offline),
                 style = MaterialTheme.typography.labelSmall,
-                color = VesperTealBright
+                color = palette.accentBright
             )
         }
     }
@@ -277,7 +271,7 @@ fun AlbumArtImage(
 fun WaveformBars(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
-    color: Color = VesperTeal
+    color: Color = LocalVesperAccent.current.accent
 ) {
     val transition = rememberInfiniteTransition(label = "eq_bars")
     val bar1 by transition.animateFloat(
@@ -329,10 +323,6 @@ fun WaveformBars(
     }
 }
 
-/**
- * Custom frosted pill-shaped horizontal slider used for Now Playing scrubber,
- * Bass Boost, Stereo Width, Output Gain, and Sleep Timer duration.
- */
 @Composable
 fun GlassPillSlider(
     value: Float,
@@ -341,7 +331,8 @@ fun GlassPillSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     trackHeight: Dp = 8.dp,
     thumbRadius: Dp = 8.dp,
-    activeColor: Color = VesperTeal,
+    activeColor: Color = LocalVesperAccent.current.accent,
+    brightColor: Color = LocalVesperAccent.current.accentBright,
     contentDesc: String = "Slider",
     onValueChangeFinished: (() -> Unit)? = null
 ) {
@@ -380,14 +371,12 @@ fun GlassPillSlider(
             val usableWidth = (size.width - pad * 2f).coerceAtLeast(1f)
             val thumbX = pad + usableWidth * fraction
 
-            // Frosted inactive pill track
             drawRoundRect(
                 color = GlassFillSubtle.copy(alpha = 0.2f),
                 topLeft = Offset(pad, cy - radius),
                 size = Size(usableWidth, h),
                 cornerRadius = CornerRadius(radius, radius)
             )
-            // Subtle glass rim on track
             drawRoundRect(
                 color = GlassBorderSubtle,
                 topLeft = Offset(pad, cy - radius),
@@ -395,24 +384,21 @@ fun GlassPillSlider(
                 cornerRadius = CornerRadius(radius, radius),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
             )
-            // Active luminous teal fill
             if (fraction > 0.005f) {
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
-                        colors = listOf(activeColor.copy(alpha = 0.78f), VesperTealBright)
+                        colors = listOf(activeColor.copy(alpha = 0.78f), brightColor)
                     ),
                     topLeft = Offset(pad, cy - radius),
                     size = Size((usableWidth * fraction).coerceAtLeast(h), h),
                     cornerRadius = CornerRadius(radius, radius)
                 )
             }
-            // Soft outer glow halo around thumb
             drawCircle(
                 color = activeColor.copy(alpha = 0.26f),
                 radius = thumbRadius.toPx() * 1.6f,
                 center = Offset(thumbX, cy)
             )
-            // Frosted crisp pill thumb
             drawCircle(
                 color = Color.White,
                 radius = thumbRadius.toPx(),
@@ -427,19 +413,17 @@ fun GlassPillSlider(
     }
 }
 
-/**
- * Custom vertical frosted pill slider for the 5-band Equalizer screen.
- */
 @Composable
 fun VerticalGlassPillSlider(
-    value: Float, // -1f..1f
+    value: Float,
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     label: String = "Band"
 ) {
+    val palette = LocalVesperAccent.current
     val norm = ((value + 1f) / 2f).coerceIn(0f, 1f)
-    val accent = if (enabled) VesperTeal else Color.White.copy(alpha = 0.35f)
+    val accent = if (enabled) palette.accent else Color.White.copy(alpha = 0.35f)
 
     Box(
         modifier = modifier
@@ -471,7 +455,6 @@ fun VerticalGlassPillSlider(
             val centerY = padY + usableH / 2f
             val thumbY = padY + usableH * (1f - norm)
 
-            // Frosted vertical pill slot
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.11f),
                 topLeft = Offset(cx - trackW / 2f, padY),
@@ -485,16 +468,12 @@ fun VerticalGlassPillSlider(
                 cornerRadius = CornerRadius(corner, corner),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
             )
-
-            // Zero-dB center tick
             drawLine(
                 color = Color.White.copy(alpha = 0.35f),
                 start = Offset(cx - trackW * 0.9f, centerY),
                 end = Offset(cx + trackW * 0.9f, centerY),
                 strokeWidth = 1.2.dp.toPx()
             )
-
-            // Filled teal bar from 0 dB center to thumb
             val barTop = minOf(centerY, thumbY)
             val barHeight = kotlin.math.abs(centerY - thumbY).coerceAtLeast(4.dp.toPx())
             drawRoundRect(
@@ -505,11 +484,9 @@ fun VerticalGlassPillSlider(
                 size = Size(trackW - 4.dp.toPx(), barHeight),
                 cornerRadius = CornerRadius(corner, corner)
             )
-
-            // Thumb glow & frosted pill handle
             if (enabled) {
                 drawCircle(
-                    color = VesperTeal.copy(alpha = 0.25f),
+                    color = palette.accent.copy(alpha = 0.25f),
                     radius = 15.dp.toPx(),
                     center = Offset(cx, thumbY)
                 )
